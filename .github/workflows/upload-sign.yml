@@ -27,6 +27,8 @@ permissions:
 
 jobs:
   upload:
+    # v2FlashL publishes only through build-all.yml; retain upstream builds for merges.
+    if: github.repository != 'Mako861/v2FlashL'
     runs-on: ubuntu-26.04
     steps:
     - name: Download release artifact

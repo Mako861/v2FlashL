@@ -8,6 +8,11 @@ on:
       - 'v2rayN/ServiceLib/**'
       - 'v2rayN/ServiceLib.UdpTest/**'
       - 'v2rayN/ServiceLib.Tests/**'
+      - 'v2rayN/V2FlashL/**'
+      - 'v2rayN/V2FlashL.Tests/**'
+      - 'v2rayN/v2rayN.Desktop/**'
+      - 'scripts/release/**'
+      - '.github/workflows/build-all.yml'
       - 'v2rayN/Directory.Build.*'
       - 'v2rayN/Directory.Packages.props'
       - 'global.json'
@@ -19,6 +24,11 @@ on:
       - 'v2rayN/ServiceLib/**'
       - 'v2rayN/ServiceLib.UdpTest/**'
       - 'v2rayN/ServiceLib.Tests/**'
+      - 'v2rayN/V2FlashL/**'
+      - 'v2rayN/V2FlashL.Tests/**'
+      - 'v2rayN/v2rayN.Desktop/**'
+      - 'scripts/release/**'
+      - '.github/workflows/build-all.yml'
       - 'v2rayN/Directory.Build.*'
       - 'v2rayN/Directory.Packages.props'
       - 'global.json'
@@ -41,8 +51,13 @@ jobs:
         dotnet-version: '10.x'
         dotnet-quality: 'ga'
 
-    - name: Test Code
-      run: dotnet test --project ./v2rayN/ServiceLib.Tests -c Release --results-directory ./TestResults -- --report-trx
+    - name: Test release scripts
+      run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
+
+    - name: Test .NET code
+      run: |
+        dotnet test --project ./v2rayN/ServiceLib.Tests -c Release --results-directory ./TestResults -- --report-trx
+        dotnet test --project ./v2rayN/V2FlashL.Tests -c Release --results-directory ./TestResults -- --report-trx
 
     - name: Comment PR with results
       if: always()
