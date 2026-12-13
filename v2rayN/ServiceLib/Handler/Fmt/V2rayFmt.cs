@@ -2,11 +2,54 @@ namespace ServiceLib.Handler.Fmt;
 
 public class V2rayFmt : BaseFmt
 {
-    public static List<ProfileItem> ResolveToCustom(string strData, string? subRemarks)
+    public static List<ProfileItem> ResolveToCustom(string strData, string? subRemarks, bool managed = false)
     {
-        var jsonNode = JsonUtils.ParseJson(strData);
-        return ResolveCommon(jsonNode, subRemarks, false);
+        if (managed)
+        {
+            // Managed profiles are always full Xray documents, never standalone outbounds.
+            return ParseManagedSubscription(strData)
+                .Select(config => CreateFullProfile(config, subRemarks, WriteAllText(config.ToJsonString())))
+                .ToList();
+        }
+
+        return ResolveCommon(JsonUtils.ParseJson(strData), subRemarks, false);
     }
+
+    internal static IReadOnlyList<JsonObject> ParseManagedSubscription(string data)
+    {
+        var root = JsonUtils.ParseJson(data.TrimStart('\uFEFF'));
+        if (root is JsonObject single)
+        {
+            return IsManagedConfig(single) ? [single] : [];
+        }
+        if (root is not JsonArray { Count: > 0 } configs)
+        {
+            return [];
+        }
+
+        // Reject the whole refresh if any member is not a full managed document.
+        List<JsonObject> result = [];
+        foreach (var item in configs)
+        {
+            if (item is not JsonObject config || !IsManagedConfig(config))
+            {
+                return [];
+            }
+            result.Add(config);
+        }
+        return result;
+    }
+
+    private static bool IsManagedConfig(JsonObject config) =>
+        config["inbounds"] is null or JsonArray
+        && config["routing"] is null or JsonObject
+        && (config["routing"] as JsonObject)?["rules"] is null or JsonArray
+        && config["outbounds"] is JsonArray { Count: > 0 } outbounds
+        && outbounds.All(item => item is JsonObject outbound
+            && outbound["protocol"] is JsonValue value
+            && value.TryGetValue<string>(out var protocol)
+            && !string.IsNullOrWhiteSpace(protocol))
+        && outbounds[0]!["protocol"]!.GetValue<string>() is not ("freedom" or "blackhole" or "dns" or "loopback");
 
     public static List<ProfileItem> ResolveToCustomOutbound(string strData, string? subRemarks)
     {
@@ -55,8 +98,7 @@ public class V2rayFmt : BaseFmt
 
     private static ProfileItem? ResolveFull(JsonObject jsonObject, string? subRemarks)
     {
-        if (jsonObject?["inbounds"] == null
-            || jsonObject["outbounds"] == null)
+        if (jsonObject["inbounds"] == null || jsonObject["outbounds"] == null)
         {
             return null;
         }
@@ -73,18 +115,16 @@ public class V2rayFmt : BaseFmt
             return null;
         }
 
-        var fileName = WriteAllText(JsonUtils.Serialize(jsonObject));
-
-        var profileItem = new ProfileItem
-        {
-            ConfigType = EConfigType.Custom,
-            CoreType = ECoreType.Xray,
-            Address = fileName,
-            Remarks = jsonObject["remarks"]?.ToString() ?? subRemarks ?? "v2ray_custom",
-        };
-
-        return profileItem;
+        return CreateFullProfile(jsonObject, subRemarks, WriteAllText(JsonUtils.Serialize(jsonObject)));
     }
+
+    internal static ProfileItem CreateFullProfile(JsonObject config, string? subRemarks, string fileName) => new()
+    {
+        ConfigType = EConfigType.Custom,
+        CoreType = ECoreType.Xray,
+        Address = fileName,
+        Remarks = config["remarks"]?.ToString() ?? subRemarks ?? "v2ray_custom",
+    };
 
     public static List<ProfileItem> ResolveFullToOutbound(JsonObject jsonObject, string? subRemarks)
     {

@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Handler.Data;
 
 public static class ConfigDbHandler
@@ -1396,7 +1398,7 @@ public static class ConfigDbHandler
     /// <param name="subid">Subscription ID to associate with the servers</param>
     /// <param name="isSub">Whether this is from a subscription</param>
     /// <returns>Number of successfully imported servers or -1 if failed</returns>
-    private static async Task<int> AddBatchServersCommon(string strData, string subid, bool isSub)
+    private static async Task<int> AddBatchServersCommon(string strData, string subid, bool isSub, SubscriptionMode? subscriptionMode = null)
     {
         if (strData.IsNullOrEmpty())
         {
@@ -1427,7 +1429,7 @@ public static class ConfigDbHandler
         {
             foreach (var str in arrData.Where(t => t.StartsWith(Global.HttpsProtocol) || t.StartsWith(Global.HttpProtocol)))
             {
-                if (await AddSubItem(str) == 0)
+                if (await AddSubItem(str, subscriptionMode) == 0)
                 {
                     countServers++;
                 }
@@ -1641,6 +1643,10 @@ public static class ConfigDbHandler
         bool isSub,
         SubItem subItem)
     {
+        if (subItem.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+        {
+            return -1; // Managed refresh has its own exclusive, transactional import path.
+        }
         var subRemarks = subItem.Remarks;
         var customCoreType = subItem.CustomCoreType!.Value;
 
@@ -1899,22 +1905,44 @@ public static class ConfigDbHandler
         ProfileItem? activeProfile = null;
         if (isSub && subid.IsNotEmpty())
         {
+            var subItem = await ConfigDbQuery.GetSubItem(subid);
+            if (subItem?.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            {
+                // A managed subscription must never fall back to URI/base64 or raw custom import.
+                return await ReplaceManagedSubscription(strData, subItem);
+            }
+
             lstOriSub = await ConfigDbQuery.ProfileItems(subid);
             activeProfile = lstOriSub?.FirstOrDefault(t => t.IndexId == CurrentConfig.IndexId);
+        }
+
+        SubscriptionMode? subscriptionMode = null;
+        if (!isSub && V2FlashLHost.Current.IsEnabled)
+        {
+            var urls = ExtractSubscriptionUrls(strData);
+            if (urls.Count > 0)
+            {
+                var chosen = await V2FlashLHost.Current.AskSubscriptionModeAsync(urls);
+                if (chosen is null)
+                {
+                    return -1;
+                }
+                subscriptionMode = chosen;
+            }
         }
 
         var counter = 0;
         if (Utils.IsBase64String(strData))
         {
-            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub);
+            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode);
         }
         if (counter < 1)
         {
-            counter = await AddBatchServersCommon(strData, subid, isSub);
+            counter = await AddBatchServersCommon(strData, subid, isSub, subscriptionMode);
         }
         if (counter < 1)
         {
-            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub);
+            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode);
         }
 
         if (counter < 1)
@@ -1993,6 +2021,158 @@ public static class ConfigDbHandler
         return counter;
     }
 
+    private static async Task<int> ReplaceManagedSubscription(string data, SubItem subscription)
+    {
+        if (subscription.CustomCoreType != ECoreType.Xray)
+        {
+            return -1;
+        }
+
+        List<ProfileItem> replacement = [];
+        List<ProfileItem> previous = [];
+        List<string> stagedPaths = [];
+        ProfileItem? active = null;
+        ProfileItem? activeReplacement = null;
+        var committed = false;
+        try
+        {
+            foreach (var json in V2rayFmt.ParseManagedSubscription(data))
+            {
+                var fileName = $"{Guid.NewGuid():D}.json";
+                var profile = V2rayFmt.CreateFullProfile(json, subscription.Remarks, fileName);
+                if (subscription.Filter.IsNotEmpty() && !Utils.IsRegexMatch(profile.Remarks, subscription.Filter))
+                {
+                    continue;
+                }
+
+                profile.ConfigVersion = 4;
+                profile.Subid = subscription.Id;
+                profile.IsSub = true;
+                profile.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+                var path = Path.GetFullPath(Utils.GetConfigPath(fileName));
+                await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stagedPaths.Add(path);
+                    await using var writer = new StreamWriter(stream);
+                    await writer.WriteAsync(json.ToJsonString());
+                }
+                replacement.Add(profile);
+            }
+            if (replacement.Count == 0)
+            {
+                return -1;
+            }
+
+            // All new files exist before rows can point to them. Until commit, no old rows or files change.
+            await SQLiteHelper.Instance.RunInTransactionAsync(db =>
+            {
+                previous = db.Table<ProfileItem>().Where(p => p.Subid == subscription.Id && p.IsSub).ToList();
+                active = previous.FirstOrDefault(p => p.IndexId == CurrentConfig.IndexId);
+                var available = previous.OrderByDescending(p => p.IndexId == active?.IndexId).ToList();
+                foreach (var profile in replacement)
+                {
+                    var match = available.FirstOrDefault(p => p.Remarks == profile.Remarks);
+                    // A fresh ID for the active node triggers the existing reload-on-selection-change path.
+                    profile.IndexId = match is null || match == active ? Utils.GetGuid(false) : match.IndexId;
+                    if (match is not null)
+                    {
+                        available.Remove(match);
+                        if (match == active)
+                        {
+                            activeReplacement = profile;
+                        }
+                    }
+                }
+                activeReplacement ??= replacement[0];
+                foreach (var profile in previous)
+                {
+                    db.Delete(profile);
+                }
+                foreach (var profile in replacement)
+                {
+                    db.Insert(profile, typeof(ProfileItem));
+                }
+            });
+            committed = true;
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"ManagedSubscriptionRefreshFailed: {ex.GetType().Name}");
+            return -1;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                foreach (var path in stagedPaths)
+                {
+                    DeleteManagedConfigFile(path);
+                }
+            }
+        }
+
+        if (active is not null && CurrentConfig.IndexId == active.IndexId)
+        {
+            await ConfigTextHandler.SetDefaultServerIndex(activeReplacement!.IndexId);
+            await StatisticsManager.Instance.CloneServerStatItem(active.IndexId, activeReplacement.IndexId);
+        }
+
+        foreach (var profile in previous)
+        {
+            // Only delete app-owned generated JSON files, never a path supplied as a profile address.
+            if (profile.ConfigType == EConfigType.Custom && Path.GetExtension(profile.Address) == ".json"
+                && Guid.TryParseExact(Path.GetFileNameWithoutExtension(profile.Address), "D", out var fileId)
+                && profile.Address == $"{fileId:D}.json")
+            {
+                DeleteManagedConfigFile(Path.GetFullPath(Utils.GetConfigPath(profile.Address)));
+            }
+        }
+        return replacement.Count;
+    }
+
+    private static void DeleteManagedConfigFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"ManagedSubscriptionCleanupFailed: {ex.GetType().Name}");
+        }
+    }
+
+    private static List<string> ExtractSubscriptionUrls(string strData)
+    {
+        var result = new List<string>();
+        Collect(strData);
+        if (Utils.IsBase64String(strData))
+        {
+            try
+            {
+                Collect(Utils.Base64Decode(strData));
+            }
+            catch
+            {
+                // ignore malformed base64; the normal import path will report it
+            }
+        }
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        void Collect(string data)
+        {
+            foreach (var line in data.Split(Environment.NewLine.ToCharArray(), StringSplitOptions.RemoveEmptyEntries))
+            {
+                var value = line.TrimEx();
+                if (value.StartsWith(Global.HttpsProtocol, StringComparison.OrdinalIgnoreCase)
+                    || value.StartsWith(Global.HttpProtocol, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(value);
+                }
+            }
+        }
+    }
+
     #endregion Batch add servers
 
     #region Sub & Group
@@ -2004,7 +2184,7 @@ public static class ConfigDbHandler
     /// <param name="config">Current configuration</param>
     /// <param name="url">Subscription URL</param>
     /// <returns>0 if successful, -1 if failed</returns>
-    public static async Task<int> AddSubItem(string url)
+    public static async Task<int> AddSubItem(string url, SubscriptionMode? subscriptionMode = null)
     {
         //already exists
         var count = await SQLiteHelper.Instance.TableAsync<SubItem>().CountAsync(e => e.SubItemType == ESubItemType.Subscription && e.Url == url);
@@ -2018,6 +2198,16 @@ public static class ConfigDbHandler
             SubItemType = ESubItemType.Subscription,
             Url = url
         };
+        if (subscriptionMode == SubscriptionMode.V2FlashL)
+        {
+            subItem.UserAgent = V2FlashLConstants.UserAgentV2FlashL;
+            subItem.CustomCoreType = ECoreType.Xray;
+            subItem.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+        }
+        else if (subscriptionMode == SubscriptionMode.V2RayN)
+        {
+            subItem.UserAgent = V2FlashLConstants.UserAgentV2RayN;
+        }
 
         var uri = Utils.TryUri(url);
         if (uri == null)

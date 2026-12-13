@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Handler;
 
 public class SubscriptionHandler(
@@ -64,8 +66,8 @@ public class SubscriptionHandler(
             catch (Exception ex)
             {
                 var hashCode = $"{item.Remarks}->";
-                Logging.SaveLog("UpdateSubscription", ex);
-                await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgFailedImportSubscription}: {ex.Message}");
+                Logging.SaveLog($"UpdateSubscriptionFailed: {ex.GetType().Name}");
+                await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgFailedImportSubscription}");
                 await updateFunc?.Invoke(false, "-------------------------------------------------------");
             }
         }
@@ -103,20 +105,13 @@ public class SubscriptionHandler(
 
         await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgGetSubscriptionSuccessfully}");
 
-        // If result is too short, display content directly
-        if (result.Length < 99)
-        {
-            await updateFunc?.Invoke(false, $"{hashCode}{result}");
-        }
-
         await updateFunc?.Invoke(false, $"{hashCode}{ResUI.MsgStartParsingSubscription}");
 
         // Add servers to configuration
         var ret = await ConfigDbHandler.AddBatchServers(result, id, true);
         if (ret <= 0)
         {
-            Logging.SaveLog("FailedImportSubscription");
-            Logging.SaveLog(result);
+            Logging.SaveLog($"FailedImportSubscription: length={result.Length}, code={ret}");
         }
 
         // Update completion message
@@ -147,7 +142,7 @@ public class SubscriptionHandler(
                 throw new FormatException(ResUI.SubRequestHeadersInvalid);
             }
 
-            var userAgent = _item.UserAgent.IsNullOrEmpty() ? Utils.GetVersion(false) : _item.UserAgent;
+            var userAgent = _item.UserAgent.IsNullOrEmpty() ? V2FlashLConstants.UserAgentV2RayN : _item.UserAgent;
             //var proxyDownloadService = new DownloadService
             //{
             //    GetHandlerFunc = () =>
@@ -207,6 +202,17 @@ public class SubscriptionHandler(
             // Download main subscription content
             var result = await DownloadMainSubscription();
 
+            if (_item.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            {
+                // Managed feeds are JSON documents, not newline-delimited lists. Validate each
+                // response independently and do not replace the subscription on a partial refresh.
+                if (_item.MoreUrl.TrimEx().IsNullOrEmpty())
+                {
+                    return result;
+                }
+                return await CombineManagedSubscriptions(result);
+            }
+
             // Process additional subscription links (if any)
             if (_item.ConvertTarget.IsNullOrEmpty() && _item.MoreUrl.TrimEx().IsNotEmpty())
             {
@@ -216,13 +222,41 @@ public class SubscriptionHandler(
             return result;
         }
 
+        private async Task<string> CombineManagedSubscriptions(string mainResult)
+        {
+            var configs = new JsonArray();
+            if (!TryAdd(mainResult))
+            {
+                return string.Empty;
+            }
+            foreach (var url in _item.MoreUrl.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var result = await DownloadSubscriptionContent(Utils.GetPunycode(url));
+                if (!TryAdd(result))
+                {
+                    return string.Empty;
+                }
+            }
+            return configs.ToJsonString();
+
+            bool TryAdd(string result)
+            {
+                var parsed = V2rayFmt.ParseManagedSubscription(result);
+                foreach (var config in parsed)
+                {
+                    configs.Add(config.DeepClone());
+                }
+                return parsed.Count > 0;
+            }
+        }
+
         private async Task<string> DownloadMainSubscription()
         {
             // Prepare subscription URL and download directly
             var url = Utils.GetPunycode(_item.Url.TrimEx());
 
-            // If conversion is needed
-            if (_item.ConvertTarget.IsNotEmpty())
+            // Managed subscriptions require the provider's raw Xray JSON.
+            if (_item.PreSocksPort != V2FlashLConstants.PreSocksSentinel && _item.ConvertTarget.IsNotEmpty())
             {
                 var subConvertUrl = _handler._config.GuiItem.SubConvertUrl.IsNullOrEmpty()
                     ? Global.SubConvertUrls.FirstOrDefault()
