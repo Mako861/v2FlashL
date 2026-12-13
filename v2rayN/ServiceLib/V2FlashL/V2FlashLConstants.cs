@@ -7,7 +7,7 @@ namespace ServiceLib.V2FlashL;
 public static class V2FlashLConstants
 {
     public const string ProductName = "v2FlashL";
-    public const string BaseVersion = "8.0.4";
+    public const string BaseVersion = "8.0.5";
     public const string DisplayVersion = BaseVersion + "-01";
     public const string UserAgentPrefix = "v2FlashL/";
     public const string LegacyUserAgentPrefix = "v2rayN/";
