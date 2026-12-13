@@ -287,7 +287,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
                     }
                 case ECoreType.v2rayN:
                     {
-                        curVersion = SemanticVersion.ParseOrZero(Utils.GetVersionInfo());
+                        curVersion = SemanticVersion.ParseOrZero(Utils.GetVersionInfoFull());
                         message = string.Format(ResUI.IsLatestN, type, curVersion.ToStandardVersionString("v"));
                         url = string.Format(coreUrl, version);
                         break;

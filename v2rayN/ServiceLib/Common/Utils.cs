@@ -928,15 +928,15 @@ public class Utils
         try
         {
             return blFull
-                ? $"{Global.AppName} - V{GetVersionInfo()} - {RuntimeInformation.ProcessArchitecture}"
-                : $"{Global.AppName}/{GetVersionInfo()}";
+                ? $"{Global.DisplayName} - V{GetVersionInfo()} - {RuntimeInformation.ProcessArchitecture}"
+                : $"{Global.DisplayName}/{GetVersionInfo()}";
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
         }
 
-        return Global.AppName;
+        return Global.DisplayName;
     }
 
     public static string GetVersionInfo()
@@ -949,6 +949,19 @@ public class Utils
         {
             Logging.SaveLog(_tag, ex);
             return "0.0";
+        }
+    }
+
+    public static string GetVersionInfoFull()
+    {
+        try
+        {
+            return Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(4) ?? GetVersionInfo();
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+            return GetVersionInfo();
         }
     }
 
