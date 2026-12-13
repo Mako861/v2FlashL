@@ -78,11 +78,21 @@
                     Binding="{Binding Host}"
                     Header="{x:Static resx:ResUI.TbSortingHost}"
                     Tag="Host" />
-                <DataGridTextColumn
-                    Width="500"
-                    Binding="{Binding Chain}"
+                <DataGridTemplateColumn
+                    Width="650"
                     Header="{x:Static resx:ResUI.TbSortingChain}"
-                    Tag="Chain" />
+                    SortMemberPath="Chain"
+                    Tag="Chain">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Margin="{StaticResource MarginLr8}"
+                                VerticalAlignment="Center"
+                                Text="{Binding Chain}"
+                                ToolTip.Tip="{Binding Chain}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn
                     Width="80"
                     Binding="{Binding Network}"

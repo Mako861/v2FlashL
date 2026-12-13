@@ -94,7 +94,13 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
                 hostSb.Append($" ({item.metadata.sniffHost})");
             }
             var host = hostSb.ToString();
-            var chain = $"{item.rule} , {string.Join("->", item.chains ?? [])}";
+            // Mihomo returns the rule type in `rule` and the matched value in
+            // `rulePayload`; show both so ProcessPathWildcard/GeoIP/IPCIDR are
+            // not truncated to a bare matcher name.
+            var ruleText = string.IsNullOrWhiteSpace(item.rulePayload)
+                ? item.rule
+                : $"{item.rule},{item.rulePayload}";
+            var chain = $"{ruleText} , {string.Join("->", item.chains ?? [])}";
             var processPath = item.metadata.processPath ?? string.Empty;
             if (HostFilter.IsNotEmpty()
                 && !host.Contains(HostFilter, StringComparison.OrdinalIgnoreCase)
