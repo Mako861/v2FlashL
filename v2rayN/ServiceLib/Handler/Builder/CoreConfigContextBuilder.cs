@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Handler.Builder;
 
 public record CoreConfigContextBuilderResult(CoreConfigContext Context, NodeValidatorResult ValidatorResult)
@@ -543,6 +545,13 @@ public class CoreConfigContextBuilder
     /// <returns>A SOCKS profile item or null if not needed</returns>
     private static ProfileItem? GetPreSocksItem(Config config, ProfileItem node, ECoreType coreType)
     {
+        // v2FlashL: Mihomo replaces the stock TUN pre-core.
+        var v2flPreCore = V2FlashLHost.Current.CreateTunPreCore(node, config);
+        if (v2flPreCore is not null)
+        {
+            return v2flPreCore;
+        }
+
         ProfileItem? itemSocks = null;
         var enableLegacyProtect = config.TunModeItem.EnableLegacyProtect;
         if (node.ConfigType != EConfigType.Custom

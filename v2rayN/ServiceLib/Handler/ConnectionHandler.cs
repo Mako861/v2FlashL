@@ -22,7 +22,7 @@ public static class ConnectionHandler
     {
         using var downloadHandle = new DownloadService
         {
-            Handler = HttpClientHelper.CreateSocketsHttpHandler(true, new()),
+            Handler = HttpClientHelper.CreateSocketsHttpHandler(!CoreManager.Instance.IsManagedCoreRunning, new()),
             DisposeHandler = true,
         };
         var ipInfo = await GetIPInfo(downloadHandle);
@@ -39,7 +39,7 @@ public static class ConnectionHandler
         {
             for (var i = 0; i < 2; i++)
             {
-                responseTime = await GetRealPingTime(true);
+                responseTime = await GetRealPingTime(!CoreManager.Instance.IsManagedCoreRunning);
                 if (responseTime > 0)
                 {
                     break;

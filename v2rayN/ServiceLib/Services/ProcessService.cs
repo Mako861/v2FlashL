@@ -5,10 +5,15 @@ public class ProcessService : IDisposable
     private readonly Process _process;
     private readonly Func<bool, string, Task>? _updateFunc;
     private bool _isDisposed;
+    private DataReceivedEventHandler? _outputHandler;
+    private DataReceivedEventHandler? _errorHandler;
 
     public int Id => _process.Id;
     public IntPtr Handle => _process.Handle;
     public bool HasExited => _process.HasExited;
+
+    /// <summary>Raised when the process exits (unexpected or not).</summary>
+    public event Action<ProcessService>? Exited;
 
     public ProcessService(
         string fileName,
@@ -47,6 +52,7 @@ public class ProcessService : IDisposable
             }
         }
 
+        _process.Exited += OnProcessExited;
         if (displayLog)
         {
             RegisterEventHandlers();
@@ -108,6 +114,16 @@ public class ProcessService : IDisposable
             }
             catch { }
 
+            // Do not let a new core start while the old process (and its TUN
+            // device) is still shutting down.
+            try
+            {
+                _process.WaitForExit(5000);
+            }
+            catch
+            {
+            }
+
             await Task.Delay(100);
         }
         catch (Exception ex)
@@ -126,20 +142,31 @@ public class ProcessService : IDisposable
             }
         }
 
+        _outputHandler = dataHandler;
+        _errorHandler = dataHandler;
         _process.OutputDataReceived += dataHandler;
         _process.ErrorDataReceived += dataHandler;
+    }
 
-        _process.Exited += (s, e) =>
+    private void OnProcessExited(object? sender, EventArgs e)
+    {
+        try
         {
-            try
-            {
-                _process.OutputDataReceived -= dataHandler;
-                _process.ErrorDataReceived -= dataHandler;
-            }
-            catch
-            {
-            }
-        };
+            if (_outputHandler is not null) _process.OutputDataReceived -= _outputHandler;
+            if (_errorHandler is not null) _process.ErrorDataReceived -= _errorHandler;
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            Exited?.Invoke(this);
+        }
+        catch
+        {
+            // Never let a subscriber break process cleanup.
+        }
     }
 
     public void Dispose()

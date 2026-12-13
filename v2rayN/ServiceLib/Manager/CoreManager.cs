@@ -15,6 +15,12 @@ public class CoreManager
     private ProcessService? _processService;
     private ProcessService? _processPreService;
     private bool _linuxSudo = false;
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+    private readonly object _requestGate = new();
+    private long _generation;
+    private CancellationTokenSource? _pendingLoad;
+    private bool _shuttingDown;
+    private DateTime _startedAtUtc;
     private Func<bool, string, Task>? _updateFunc;
     private const string _tag = "CoreHandler";
 
@@ -60,57 +66,305 @@ public class CoreManager
         }
     }
 
+    public bool IsManagedCoreRunning { get; private set; }
+
+    /// <summary>Invalidates queued and in-flight loads without stopping the current pair.</summary>
+    public void CancelPendingLoad()
+    {
+        lock (_requestGate) InvalidateLoad();
+    }
+
+    /// <summary>Prevents any further loads while the application is exiting.</summary>
+    public void BeginShutdown()
+    {
+        lock (_requestGate)
+        {
+            _shuttingDown = true;
+            InvalidateLoad();
+        }
+    }
+
+    private long InvalidateLoad()
+    {
+        var generation = Interlocked.Increment(ref _generation);
+        _pendingLoad?.Cancel();
+        return generation;
+    }
+
     /// <param name="mainContext">Resolved main context (with pre-socks ports already merged if applicable).</param>
     /// <param name="preContext">Optional pre-socks context passed to <see cref="CoreStartPreService"/>.</param>
-    public async Task LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext)
+    public async Task<bool> LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext)
     {
-        if (mainContext == null)
+        CancellationTokenSource load;
+        long generation;
+        Task turn;
+        lock (_requestGate)
         {
-            await UpdateFunc(false, ResUI.CheckServerSettings);
-            return;
+            if (_shuttingDown) return false;
+            generation = InvalidateLoad();
+            _pendingLoad = load = new CancellationTokenSource();
+            turn = _lifecycleGate.WaitAsync();
         }
 
-        var node = mainContext.Node;
-        var fileName = Utils.GetBinConfigPath(Global.CoreConfigFileName);
-        var result = await CoreConfigHandler.GenerateClientConfig(mainContext, fileName);
-        if (result.Success != true)
+        await turn;
+        var token = load.Token;
+        var managed = mainContext?.Node.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+        var usesTun = mainContext?.IsTunEnabled == true || preContext?.IsTunEnabled == true;
+        var stoppedOldPair = false;
+        var started = false;
+        string? candidateMain = null;
+        string? candidatePre = null;
+        try
         {
-            await UpdateFunc(true, result.Msg);
-            return;
+            CheckLoad();
+            // A reload is a user action: clear any block left by a previous failure.
+            try
+            {
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog(_tag, ex);
+            }
+            CheckLoad();
+
+            if (mainContext == null)
+            {
+                await UpdateFunc(true, "Не удалось построить конфигурацию. Проверьте активный профиль и настройки TUN.");
+                return false;
+            }
+
+            var node = mainContext.Node;
+            var preCoreType = preContext?.RunCoreType;
+            if (managed && (!V2FlashLHost.Current.IsEnabled || !V2FlashLHost.Current.CanStartTun ||
+                            preContext is not { IsTunEnabled: true, RunCoreType: ECoreType.mihomo }))
+            {
+                await UpdateFunc(true, "A managed v2FlashL profile requires the v2FlashL TUN host and a Mihomo pre-core.");
+                return false;
+            }
+
+            // Validate separate candidate files before stopping the old pair or
+            // replacing its on-disk configs. Bad rule saves leave it alone.
+            var mainFile = Utils.GetBinConfigPath(Global.CoreConfigFileName);
+            candidateMain = CandidatePath(mainFile);
+            var result = await CoreConfigHandler.GenerateClientConfig(mainContext, candidateMain);
+            CheckLoad();
+            if (!result.Success)
+            {
+                await UpdateFunc(true, result.Msg ?? ResUI.FailedGenDefaultConfiguration);
+                return false;
+            }
+            if (mainContext.RunCoreType == ECoreType.Xray && !await ValidateConfigAsync(ECoreType.Xray, candidateMain, token))
+            {
+                await UpdateFunc(true, "Конфигурация Xray не прошла проверку. Проверьте профиль и настройки Xray (работающее подключение не остановлено).");
+                return false;
+            }
+
+            var preFile = Utils.GetBinConfigPath(Global.CorePreConfigFileName);
+            if (preContext is not null)
+            {
+                candidatePre = CandidatePath(preFile);
+                var preResult = await CoreConfigHandler.GenerateClientConfig(preContext, candidatePre);
+                CheckLoad();
+                if (!preResult.Success)
+                {
+                    await UpdateFunc(true, preResult.Msg ?? ResUI.FailedGenDefaultConfiguration);
+                    return false;
+                }
+                if (preCoreType == ECoreType.mihomo && !await ValidateConfigAsync(ECoreType.mihomo, candidatePre, token))
+                {
+                    await UpdateFunc(true, "Конфигурация Mihomo не прошла проверку. Проверьте пользовательские правила и обновите подписку (работающее подключение не остановлено).");
+                    return false;
+                }
+            }
+
+            CheckLoad();
+            stoppedOldPair = true;
+            await StopPairAsync();
+            CheckLoad();
+            InstallCandidate(candidateMain, mainFile);
+            if (candidatePre is not null) InstallCandidate(candidatePre, preFile);
+
+            await UpdateFunc(false, node.GetSummary());
+            await UpdateFunc(false, Utils.GetRuntimeInfo());
+            await UpdateFunc(false, string.Format(ResUI.StartService, DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss")));
+            await Task.Delay(100, token);
+            if (Utils.IsWindows() && usesTun)
+            {
+                await Task.Delay(100, token);
+                await WindowsUtils.RemoveTunDevice();
+            }
+
+            CheckLoad();
+            if (!await CoreStart(mainContext, token)) return false;
+            CheckLoad();
+            var bridgeReady = await WaitForProxyPort(preContext, managed, token);
+            CheckLoad();
+            if (managed && !bridgeReady)
+            {
+                await UpdateFunc(true, ResUI.FailedToRunCore);
+                return false;
+            }
+            if (!await CoreStartPreService(preContext, token)) return false;
+            CheckLoad();
+
+            if (_processService is not { HasExited: false } || (preContext is not null && _processPreService is not { HasExited: false }))
+            {
+                await UpdateFunc(true, ResUI.FailedToRunCore);
+                return false;
+            }
+
+            await V2FlashLHost.Current.OnCoreStartedAsync(managed ? preContext : null);
+            await UpdateFunc(true, node.GetSummary());
+            lock (_requestGate)
+            {
+                CheckLoad();
+                AppManager.Instance.RunningCoreType = preCoreType ?? mainContext.RunCoreType;
+                IsManagedCoreRunning = managed;
+                _startedAtUtc = DateTime.UtcNow;
+                SubscribeExits();
+                started = true;
+            }
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || TunWasDisabled())
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"CoreLoadFailed: {ex.GetType().Name}");
+            await UpdateFunc(true, ResUI.FailedToRunCore);
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                if (!started && stoppedOldPair)
+                {
+                    // Clean up any partial pair before another lifecycle operation enters.
+                    await StopPairAsync();
+                    if (!token.IsCancellationRequested && !TunWasDisabled())
+                        await V2FlashLHost.Current.OnCoreFailedAsync("start-failed");
+                }
+                else if (IsCurrentGeneration(generation))
+                {
+                    // Catch an exit during subscription or during a rejected reload.
+                    var exited = _processPreService is { HasExited: true } ? _processPreService
+                        : _processService is { HasExited: true } ? _processService : null;
+                    if (exited is not null) _ = HandleUnexpectedExitAsync(exited, generation);
+                }
+            }
+            finally
+            {
+                DeleteCandidate(candidateMain);
+                DeleteCandidate(candidatePre);
+                lock (_requestGate)
+                {
+                    if (ReferenceEquals(_pendingLoad, load)) _pendingLoad = null;
+                    load.Dispose();
+                }
+                _lifecycleGate.Release();
+            }
         }
 
-        await UpdateFunc(false, $"{node.GetSummary()}");
-        await UpdateFunc(false, $"{Utils.GetRuntimeInfo()}");
-        await UpdateFunc(false, string.Format(ResUI.StartService, DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss")));
-        await CoreStop();
-        await Task.Delay(100);
-
-        if (Utils.IsWindows() && (mainContext?.IsTunEnabled == true || preContext?.IsTunEnabled == true))
+        // The live switch also covers TUN OFF while the UI was still building
+        // the context (before it could register a generation with LoadCore).
+        bool TunWasDisabled() => usesTun && _config?.TunModeItem?.EnableTun == false;
+        void CheckLoad()
         {
-            await Task.Delay(100);
-            await WindowsUtils.RemoveTunDevice();
+            token.ThrowIfCancellationRequested();
+            if (TunWasDisabled()) throw new OperationCanceledException();
         }
+    }
 
-        if (!await CoreStart(mainContext))
+    private static string CandidatePath(string target)
+        => Path.Combine(Path.GetDirectoryName(target)!, $"{Path.GetFileNameWithoutExtension(target)}.candidate-{Guid.NewGuid():N}{Path.GetExtension(target)}");
+
+    private static void InstallCandidate(string candidate, string target)
+    {
+        if (File.Exists(target)) File.SetAttributes(target, FileAttributes.Normal);
+        File.Move(candidate, target, overwrite: true);
+    }
+
+    private static void DeleteCandidate(string? candidate)
+    {
+        if (candidate is null) return;
+        try
         {
-            return;
+            if (File.Exists(candidate)) File.SetAttributes(candidate, FileAttributes.Normal);
+            File.Delete(candidate);
         }
-
-        await WaitForProxyPort(preContext);
-        if (!await CoreStartPreService(preContext))
+        catch (Exception ex)
         {
-            // Keep the ordinary proxy core available when only the optional TUN
-            // protection core failed. The error is reported above and the caller
-            // must not treat this as a successful TUN startup.
-            return;
+            Logging.SaveLog($"{_tag}: could not remove candidate config: {ex.GetType().Name}");
         }
+    }
 
-        AppManager.Instance.RunningCoreType = preContext?.RunCoreType ?? mainContext.RunCoreType;
-
-        if (_processService != null)
+    private static async Task<bool> ValidateConfigAsync(ECoreType coreType, string configFile, CancellationToken token)
+    {
+        try
         {
-            await UpdateFunc(true, $"{node.GetSummary()}");
+            var info = CoreInfoManager.Instance.GetCoreInfo(coreType);
+            var exe = info is null ? null : CoreInfoManager.Instance.GetCoreExecFile(info, out _);
+            if (string.IsNullOrEmpty(exe))
+            {
+                Logging.SaveLog($"{_tag}: {coreType} binary not found, config validation skipped");
+                return true;
+            }
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = exe,
+                WorkingDirectory = Utils.GetBinConfigPath(),
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            var args = coreType == ECoreType.mihomo
+                ? new[] { "-t", "-f", configFile, "-d", Utils.GetBinPath("") }
+                : new[] { "run", "-test", "-c", configFile };
+            foreach (var arg in args) startInfo.ArgumentList.Add(arg);
+            foreach (var (key, value) in info!.Environment) startInfo.Environment[key] = value;
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            token.ThrowIfCancellationRequested();
+            using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Validator did not start.");
+            try
+            {
+                // Drain both streams without retaining or logging potentially sensitive config details.
+                var output = Task.WhenAll(
+                    process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, timeout.Token),
+                    process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token));
+                // Cancellation must not wait on a pipe read until the child exits.
+                await process.WaitForExitAsync(timeout.Token);
+                await output.WaitAsync(timeout.Token);
+                if (process.ExitCode == 0) return true;
+                Logging.SaveLog($"{_tag}: {coreType} config validation failed (exit {process.ExitCode}); output suppressed");
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    process.WaitForExit(1000);
+                }
+                catch (Exception ex)
+                {
+                    Logging.SaveLog($"{_tag}: could not stop {coreType} validator: {ex.GetType().Name}");
+                }
+                token.ThrowIfCancellationRequested();
+                Logging.SaveLog($"{_tag}: {coreType} config validation timed out");
+            }
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logging.SaveLog($"{_tag}: {coreType} config validation failed: {ex.GetType().Name}");
+        }
+        return false;
     }
 
     public async Task<ProcessService?> LoadCoreConfigSpeedtest(List<ServerTestItem> selecteds)
@@ -156,27 +410,60 @@ public class CoreManager
 
     public async Task CoreStop()
     {
+        Task turn;
+        lock (_requestGate)
+        {
+            // Enqueue the stop before a later LoadCore can enqueue a new pair.
+            turn = _lifecycleGate.WaitAsync();
+            InvalidateLoad();
+        }
+        await turn;
         try
         {
-            if (_linuxSudo)
+            await StopPairAsync();
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    // Only the owner of the lifecycle gate may stop a pair. This internal
+    // stop deliberately does not invalidate the generation being loaded.
+    private async Task StopPairAsync()
+    {
+        var main = _processService;
+        var pre = _processPreService;
+        if (main is not null) main.Exited -= OnCoreExited;
+        if (pre is not null) pre.Exited -= OnCoreExited;
+        _processService = _processPreService = null;
+
+        if (_linuxSudo)
+        {
+            _linuxSudo = false;
+            try
             {
                 await CoreAdminManager.Instance.KillProcessAsLinuxSudo();
-                _linuxSudo = false;
             }
-
-            if (_processService != null)
+            catch (Exception ex)
             {
-                await _processService.StopAsync();
-                _processService.Dispose();
-                _processService = null;
+                Logging.SaveLog(_tag, ex);
             }
+        }
 
-            if (_processPreService != null)
-            {
-                await _processPreService.StopAsync();
-                _processPreService.Dispose();
-                _processPreService = null;
-            }
+        await StopProcessAsync(main);
+        await StopProcessAsync(pre);
+        IsManagedCoreRunning = false;
+        AppManager.Instance.RunningCoreType = default;
+        await V2FlashLHost.Current.OnCoreStoppedAsync();
+    }
+
+    private static async Task StopProcessAsync(ProcessService? process)
+    {
+        if (process is null) return;
+        try
+        {
+            using (process) await process.StopAsync();
         }
         catch (Exception ex)
         {
@@ -184,16 +471,78 @@ public class CoreManager
         }
     }
 
+    private void SubscribeExits()
+    {
+        if (_processService is not null) _processService.Exited += OnCoreExited;
+        if (_processPreService is not null) _processPreService.Exited += OnCoreExited;
+    }
+
+    private bool IsCurrentGeneration(long generation) => Volatile.Read(ref _generation) == generation;
+
+    private void OnCoreExited(ProcessService process)
+        => _ = HandleUnexpectedExitAsync(process, Volatile.Read(ref _generation));
+
+    private async Task HandleUnexpectedExitAsync(ProcessService process, long generation)
+    {
+        var exitedAt = DateTime.UtcNow;
+        // Give an explicit stop/reload a chance to invalidate this exit.
+        await Task.Delay(1000);
+        if (Volatile.Read(ref _shuttingDown) || !IsCurrentGeneration(generation)) return;
+
+        await _lifecycleGate.WaitAsync();
+        var shouldStop = false;
+        try
+        {
+            if (!IsCurrentExit()) return;
+            shouldStop = true;
+            var stableFor = exitedAt - _startedAtUtc;
+            var role = ReferenceEquals(process, _processPreService) ? "pre-core" : "main-core";
+            var unstable = stableFor < TimeSpan.FromSeconds(5);
+            if (unstable)
+            {
+                Logging.SaveLog($"{_tag}: {role} exited {stableFor.TotalSeconds:F1}s after start; unstable start");
+                await UpdateFunc(true, "Ядро v2FlashL не смогло стабильно запуститься. Проверьте правила и конфигурацию; блокировка сети не включается.");
+            }
+            else
+            {
+                Logging.SaveLog($"{_tag}: unexpected {role} exit after {stableFor.TotalSeconds:F0}s; stopping both cores (fail-closed).");
+                await UpdateFunc(true, "Ядро v2FlashL остановилось неожиданно. Соединение остановлено (fail-closed).");
+            }
+            if (IsCurrentExit()) await V2FlashLHost.Current.OnCoreFailedAsync(unstable ? "unstable-start" : "unexpected-core-exit");
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+        }
+        finally
+        {
+            try
+            {
+                if (shouldStop && IsCurrentExit()) await StopPairAsync();
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog(_tag, ex);
+            }
+            finally
+            {
+                _lifecycleGate.Release();
+            }
+        }
+
+        bool IsCurrentExit() => !Volatile.Read(ref _shuttingDown) && IsCurrentGeneration(generation) &&
+            (ReferenceEquals(process, _processService) || ReferenceEquals(process, _processPreService));
+    }
+
     #region Private
 
-    private async Task<bool> CoreStart(CoreConfigContext context)
+    private async Task<bool> CoreStart(CoreConfigContext context, CancellationToken token)
     {
         var node = context.Node;
-        var coreType = AppManager.Instance.GetCoreType(node, node.ConfigType);
-        var coreInfo = CoreInfoManager.Instance.GetCoreInfo(coreType);
+        var coreInfo = CoreInfoManager.Instance.GetCoreInfo(context.RunCoreType);
 
         var displayLog = node.ConfigType != EConfigType.Custom || node.DisplayLog;
-        var proc = await RunProcess(coreInfo, Global.CoreConfigFileName, displayLog, true, context.IsTunEnabled);
+        var proc = await RunProcess(coreInfo, Global.CoreConfigFileName, displayLog, true, context.IsTunEnabled, token);
         if (proc is null)
         {
             return false;
@@ -202,7 +551,7 @@ public class CoreManager
         return true;
     }
 
-    private async Task<bool> CoreStartPreService(CoreConfigContext? preContext)
+    private async Task<bool> CoreStartPreService(CoreConfigContext? preContext, CancellationToken token)
     {
         if (preContext is null)
         {
@@ -215,19 +564,8 @@ public class CoreManager
             return false;
         }
 
-        var preCoreType = preContext.Node?.CoreType ?? ECoreType.sing_box;
-        var fileName = Utils.GetBinConfigPath(Global.CorePreConfigFileName);
-        var result = await CoreConfigHandler.GenerateClientConfig(preContext, fileName);
-        if (!result.Success)
-        {
-            // Previously this result was ignored, so a missing/invalid
-            // configPre.json made Linux TUN fail without any actionable error.
-            await UpdateFunc(true, result.Msg ?? ResUI.FailedGenDefaultConfiguration);
-            return false;
-        }
-
-        var coreInfo = CoreInfoManager.Instance.GetCoreInfo(preCoreType);
-        var proc = await RunProcess(coreInfo, Global.CorePreConfigFileName, true, true, preContext.IsTunEnabled);
+        var coreInfo = CoreInfoManager.Instance.GetCoreInfo(preContext.RunCoreType);
+        var proc = await RunProcess(coreInfo, Global.CorePreConfigFileName, true, true, preContext.IsTunEnabled, token);
         if (proc is null)
         {
             return false;
@@ -242,18 +580,19 @@ public class CoreManager
         await _updateFunc?.Invoke(notify, msg);
     }
 
-    private static async Task WaitForProxyPort(CoreConfigContext? preContext)
+    private static async Task<bool> WaitForProxyPort(CoreConfigContext? preContext, bool managed, CancellationToken token)
     {
         if (preContext is null)
         {
-            return;
+            return true;
         }
         if (!preContext.IsTunEnabled)
         {
-            return;
+            return true;
         }
 
-        using var rootCts = new CancellationTokenSource(Global.LocalFetch);
+        using var rootCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        rootCts.CancelAfter(Global.LocalFetch);
         var rootToken = rootCts.Token;
 
         var port = preContext.Node.Port;
@@ -270,6 +609,14 @@ public class CoreManager
             try
             {
                 await tcp.ConnectAsync(Global.Loopback, port, linkedToken);
+                if (managed)
+                {
+                    // The managed bridge uses username/password auth; a TCP
+                    // connect is enough to know Xray is listening. Do not send
+                    // an unauthenticated SOCKS greeting to it.
+                    return true;
+                }
+
                 var stream = tcp.GetStream();
 
                 await stream.WriteAsync(greeting, linkedToken);
@@ -279,7 +626,7 @@ public class CoreManager
                 // Server selection: VER=5, METHOD=0x00 — proxy is fully ready
                 if (read == 2 && buf[0] == 0x05)
                 {
-                    return;
+                    return true;
                 }
             }
             catch (OperationCanceledException)
@@ -288,8 +635,9 @@ public class CoreManager
                 {
                     continue;
                 }
+                token.ThrowIfCancellationRequested();
                 Logging.SaveLog($"WaitForProxyPort Timeout waiting for proxy port {port} to be ready.");
-                return;
+                return false;
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
             {
@@ -300,8 +648,9 @@ public class CoreManager
                 }
                 catch (OperationCanceledException)
                 {
+                    token.ThrowIfCancellationRequested();
                     Logging.SaveLog($"WaitForProxyPort Timeout waiting for proxy port {port} to be ready.");
-                    return;
+                    return false;
                 }
             }
             catch
@@ -309,6 +658,7 @@ public class CoreManager
                 // Ignore other exceptions and continue
             }
         }
+        return false;
     }
 
     #endregion Private
@@ -328,8 +678,9 @@ public class CoreManager
             && isNonWindows;
     }
 
-    private async Task<ProcessService?> RunProcess(CoreInfo? coreInfo, string configPath, bool displayLog, bool mayNeedSudo, bool isTunLaunch = false)
+    private async Task<ProcessService?> RunProcess(CoreInfo? coreInfo, string configPath, bool displayLog, bool mayNeedSudo, bool isTunLaunch = false, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         var fileName = CoreInfoManager.Instance.GetCoreExecFile(coreInfo, out var msg);
         if (fileName.IsNullOrEmpty())
         {
@@ -344,12 +695,18 @@ public class CoreManager
             {
                 _linuxSudo = true;
                 await CoreAdminManager.Instance.Init(_config, _updateFunc);
-                return await CoreAdminManager.Instance.RunProcessAsLinuxSudo(fileName, coreInfo, configPath);
+                Task<ProcessService?> launch;
+                lock (_requestGate)
+                {
+                    token.ThrowIfCancellationRequested();
+                    launch = CoreAdminManager.Instance.RunProcessAsLinuxSudo(fileName, coreInfo, configPath);
+                }
+                return await launch;
             }
 
-            return await RunProcessNormal(fileName, coreInfo, configPath, displayLog);
+            return await RunProcessNormal(fileName, coreInfo, configPath, displayLog, token);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logging.SaveLog(_tag, ex);
             await UpdateFunc(mayNeedSudo, ex.Message);
@@ -357,7 +714,7 @@ public class CoreManager
         }
     }
 
-    private async Task<ProcessService?> RunProcessNormal(string fileName, CoreInfo? coreInfo, string configPath, bool displayLog)
+    private async Task<ProcessService?> RunProcessNormal(string fileName, CoreInfo? coreInfo, string configPath, bool displayLog, CancellationToken token)
     {
         var environmentVars = new Dictionary<string, string>();
         foreach (var kv in coreInfo.Environment)
@@ -375,17 +732,26 @@ public class CoreManager
             updateFunc: _updateFunc
         );
 
-        await procService.StartAsync();
-
-        await Task.Delay(100);
-
-        if (procService is null or { HasExited: true })
+        try
         {
-            throw new Exception(ResUI.FailedToRunCore);
+            Task launch;
+            lock (_requestGate)
+            {
+                token.ThrowIfCancellationRequested();
+                // The normal ProcessService starts its process synchronously here.
+                launch = procService.StartAsync();
+            }
+            await launch;
+            await Task.Delay(100, token);
+            if (procService.HasExited) throw new InvalidOperationException(ResUI.FailedToRunCore);
+            AddProcessJob(procService.Handle);
+            return procService;
         }
-        AddProcessJob(procService.Handle);
-
-        return procService;
+        catch
+        {
+            await StopProcessAsync(procService);
+            throw;
+        }
     }
 
     private void AddProcessJob(nint processHandle)

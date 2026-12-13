@@ -71,7 +71,10 @@ public sealed class AppManager
         {
             return false;
         }
-        Thread.CurrentThread.CurrentUICulture = new(CurrentConfig.UiItem.CurrentLanguage);
+        if (!CurrentConfig.UiItem.CurrentLanguage.IsNullOrEmpty())
+        {
+            Thread.CurrentThread.CurrentUICulture = new(CurrentConfig.UiItem.CurrentLanguage);
+        }
 
         //Under Win10
         if (Utils.IsWindows() && Environment.OSVersion.Version.Major < 10)
@@ -126,6 +129,10 @@ public sealed class AppManager
             Logging.SaveLog("AppExitAsync Begin");
 
             await SysProxyHandler.UpdateSysProxy(CurrentConfig, true);
+            // Always disarm the OS egress guard on real exit, even if it was
+            // armed by a previous core failure (otherwise Linux/macOS rules
+            // would survive and leave the user offline).
+            await V2FlashLHost.Current.OnAppClosingAsync();
             AppEvents.AppExitRequested.Publish();
             await Task.Delay(50); //Wait for AppExitRequested to be processed
 

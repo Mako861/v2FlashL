@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Handler;
 
 /// <summary>
@@ -15,15 +17,26 @@ public static class CoreConfigHandler
 
         if (node.ConfigType == EConfigType.Custom)
         {
-            result = node.CoreType switch
+            if (V2FlashLHost.Current.IsV2FlashL(node))
             {
-                ECoreType.mihomo => await new CoreConfigClashService(config, context.IsTunEnabled).GenerateClientCustomConfig(node, fileName),
-                _ => await GenerateClientCustomConfig(node, fileName)
-            };
+                result = V2FlashLHost.Current.GenerateAdaptedXrayConfig(node, fileName ?? string.Empty);
+            }
+            else
+            {
+                result = node.CoreType switch
+                {
+                    ECoreType.mihomo => await new CoreConfigClashService(config, context.IsTunEnabled).GenerateClientCustomConfig(node, fileName),
+                    _ => await GenerateClientCustomConfig(node, fileName)
+                };
+            }
         }
         else if (context.RunCoreType == ECoreType.sing_box)
         {
             result = new CoreConfigSingboxService(context).GenerateClientConfigContent();
+        }
+        else if (context.RunCoreType == ECoreType.mihomo)
+        {
+            result = V2FlashLHost.Current.GenerateMihomoConfig(context, fileName ?? string.Empty);
         }
         else
         {
@@ -48,7 +61,7 @@ public static class CoreConfigHandler
         {
             if (node == null || fileName is null)
             {
-                ret.Msg = ResUI.CheckServerSettings;
+                ret.Msg = "Не удалось определить файл конфигурации профиля.";
                 return ret;
             }
 

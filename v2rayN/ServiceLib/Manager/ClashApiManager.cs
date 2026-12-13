@@ -8,11 +8,33 @@ public sealed class ClashApiManager
     private static readonly Lazy<ClashApiManager> instance = new(() => new());
     public static ClashApiManager Instance => instance.Value;
 
-    private static string ApiUrl => $"{Global.HttpProtocol}{Global.Loopback}:{AppManager.Instance.StatePort2}";
+    private static string ApiUrl
+        => $"{Global.HttpProtocol}{Global.Loopback}:{V2FlashLHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2}";
+
+    private static string? _controllerSecret;
+
+    /// <summary>
+    /// Sets the per-run bearer secret for the Mihomo controller API. Null keeps
+    /// the legacy unauthenticated behavior (used by stock sing-box/mihomo).
+    /// </summary>
+    public void SetControllerSecret(string? secret)
+    {
+        _controllerSecret = string.IsNullOrWhiteSpace(secret) ? null : secret.Trim();
+    }
+
+    private static HttpClient CreateClient()
+    {
+        var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+        if (_controllerSecret is { Length: > 0 } secret)
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+        }
+        return httpClient;
+    }
 
     public async Task<ClashItem?> GetProxies()
     {
-        using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+        using var httpClient = CreateClient();
         for (var i = 0; i < 3; i++)
         {
             ClashProxies? clashProxies = null;
@@ -98,7 +120,7 @@ public sealed class ClashApiManager
     {
         try
         {
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             var result = await httpClient.GetStringAsync(url);
             var jsonObject = JsonUtils.ParseJson(result) as JsonObject;
             return jsonObject?["delay"] is { } n && n.GetValueKind() == JsonValueKind.Number &&
@@ -117,7 +139,7 @@ public sealed class ClashApiManager
     {
         try
         {
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             var url = $"{ApiUrl}/proxies/{Utils.UrlEncode(groupName)}";
             var jsonObject = new JsonObject
             {
@@ -148,7 +170,7 @@ public sealed class ClashApiManager
         {
             var urlBase = $"{ApiUrl}/configs";
 
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             var jsonString = JsonUtils.Serialize(jsonObject);
             var buffer = Encoding.UTF8.GetBytes(jsonString);
             var byteContent = new ByteArrayContent(buffer);
@@ -194,7 +216,7 @@ public sealed class ClashApiManager
         try
         {
             var url = $"{ApiUrl}/configs";
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             var result = await httpClient.GetStringAsync(url);
             var jsonNode = JsonUtils.ParseJson(result);
             if (jsonNode is not JsonObject jsonObject)
@@ -215,7 +237,7 @@ public sealed class ClashApiManager
         try
         {
             var url = $"{ApiUrl}/connections";
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             var result = await httpClient.GetStringAsync(url);
             var clashConnections = JsonUtils.Deserialize<ClashConnections>(result);
 
@@ -234,7 +256,7 @@ public sealed class ClashApiManager
         try
         {
             var url = $"{ApiUrl}/connections/{id}";
-            using var httpClient = HttpClientHelper.Instance.GetHttpClient(false);
+            using var httpClient = CreateClient();
             await httpClient.DeleteAsync(url);
         }
         catch (Exception ex)
