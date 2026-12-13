@@ -946,7 +946,7 @@
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Name="tabSystemproxy" Header="{x:Static resx:ResUI.TbSettingsSystemproxy}">
+            <TabItem Name="tabSystemproxy" Header="{x:Static resx:ResUI.TbSettingsSystemproxy}" IsVisible="False">
                 <DockPanel Margin="{StaticResource Margin8}">
                     <StackPanel
                         DockPanel.Dock="Bottom"
@@ -1134,9 +1134,11 @@
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
                             VerticalAlignment="Center"
-                            Text="{x:Static resx:ResUI.TbLegacyProtect}" />
+                            Text="{x:Static resx:ResUI.TbLegacyProtect}"
+                            IsVisible="False" />
                         <ToggleSwitch
                             x:Name="togEnableLegacyProtect"
+                            IsVisible="False"
                             Grid.Row="8"
                             Grid.Column="1"
                             Margin="{StaticResource Margin4}"
@@ -1147,7 +1149,8 @@
                             Margin="{StaticResource Margin4}"
                             VerticalAlignment="Center"
                             Text="{x:Static resx:ResUI.TbLegacyProtectTip}"
-                            TextWrapping="Wrap" />
+                            TextWrapping="Wrap"
+                            IsVisible="False" />
 
                         <TextBlock
                             Grid.Row="9"
@@ -1339,6 +1342,52 @@
                         Width="200"
                         Margin="{StaticResource Margin4}" />
                 </Grid>
+            </TabItem>
+
+            <TabItem Header="v2FlashL">
+                <ScrollViewer VerticalScrollBarVisibility="Visible">
+                    <StackPanel Margin="{StaticResource Margin8}" Spacing="10">
+                        <TextBlock
+                            FontSize="16"
+                            FontWeight="SemiBold"
+                            Text="v2FlashL" />
+                        <TextBlock
+                            TextWrapping="Wrap"
+                            Text="v2FlashL работает только в режиме TUN. Устаревшая защита TUN из v2RayN не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
+                            <CheckBox x:Name="chkV2FlashLKillSwitch" IsChecked="{Binding KillSwitchEnabled, Mode=TwoWay}" />
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="Kill Switch (soft): при падении ядра трафик не уходит напрямую." />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock VerticalAlignment="Center" Text="Подтверждать отключение TUN (VPN)" />
+                            <CheckBox x:Name="chkV2FlashLConfirmTunDisable" IsChecked="{Binding ConfirmTunDisable, Mode=TwoWay}" />
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="Переключатель «Включить TUN» — основной выключатель VPN: OFF останавливает ядра, и трафик идёт напрямую. При включённой настройке выключение спрашивает подтверждение и не запускает hard Kill Switch." />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock VerticalAlignment="Center" Text="Hard Kill Switch (WFP / nftables / pf)" />
+                            <CheckBox x:Name="chkV2FlashLKillSwitchHard" IsChecked="{Binding KillSwitchHardEnabled, Mode=TwoWay}" />
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="Hard-режим блокирует egress на уровне ОС при сбое ядер/TUN: разрешены loopback, TUN, LAN, DHCP; в обычном режиме не активен. Снятие — переключатель Kill Switch сверху или кнопка ниже; при закрытии программы блокировка снимается." />
+                        <TextBlock TextWrapping="Wrap" Text="{Binding EgressGuardStatus}" />
+                        <Button x:Name="btnDisarmV2FlashLHardKillSwitch" Content="Снять Kill Switch сейчас" />
+                        <TextBlock Text="Сгенерированные конфиги:" />
+                        <TextBox IsReadOnly="True" Text="{Binding V2FlashLArchivePath}" />
+                        <Button x:Name="btnOpenV2FlashLArchive" Content="Открыть папку конфигов" />
+                        <TextBlock
+                            Margin="0,8,0,0"
+                            FontWeight="SemiBold"
+                            Text="Пользовательские правила" />
+                        <TextBlock
+                            TextWrapping="Wrap"
+                            Text="Редактор v2FlashL: таблица с поиском и проверкой, включение/выключение, порядок, raw-режим и предпросмотр. Порядок правил = порядок в Mihomo." />
+                        <Button x:Name="btnOpenV2FlashLUserRules" Content="Открыть редактор правил" />
+                        <Button
+                            x:Name="btnVpnDiagnostics"
+                            Content="Диагностика VPN (Windows)"
+                            IsVisible="{Binding BlIsWindows}" />
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
     </DockPanel>

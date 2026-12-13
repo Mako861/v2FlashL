@@ -108,6 +108,34 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
 
     #endregion Tun mode
 
+    #region v2FlashL
+
+    [Reactive] public partial bool KillSwitchEnabled { get; set; }
+    [Reactive] public partial bool KillSwitchHardEnabled { get; set; }
+    [Reactive] public partial bool ConfirmTunDisable { get; set; }
+    [Reactive] public partial string EgressGuardStatus { get; set; }
+    [Reactive] public partial string V2FlashLUserRulesText { get; set; }
+    public string V2FlashLArchivePath { get; } = Path.Combine(Utils.GetBinConfigPath(), "v2flashl-archive");
+
+    public void RefreshEgressGuardStatus()
+    {
+        EgressGuardStatus = V2FlashLHost.Current.IsHardKillSwitchArmed
+            ? (V2FlashLHost.Current.EgressGuardStatus ?? "Kill Switch: ON (hard)")
+            : (V2FlashLHost.Current.EgressGuardStatus ?? "Kill Switch (hard) не активен");
+    }
+
+    public async Task DisarmHardKillSwitchAsync()
+    {
+        var result = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+        RefreshEgressGuardStatus();
+        StatusBarViewModel.Instance.RefreshKillSwitchStatus();
+        NoticeManager.Instance.Enqueue(result.Success
+            ? "Kill Switch снят. Трафик идёт через сеть пользователя."
+            : $"Не удалось снять Kill Switch: {result.Msg}");
+    }
+
+    #endregion v2FlashL
+
     #region CoreType
 
     [Reactive] public partial string CoreType1 { get; set; }
@@ -219,6 +247,11 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         SystemProxyExceptions = _config.SystemProxyItem.SystemProxyExceptions;
         CustomSystemProxyPacPath = _config.SystemProxyItem.CustomSystemProxyPacPath;
         CustomSystemProxyScriptPath = _config.SystemProxyItem.CustomSystemProxyScriptPath;
+        _config.V2FlashLItem ??= new();
+        KillSwitchEnabled = _config.V2FlashLItem.KillSwitchEnabled;
+        KillSwitchHardEnabled = _config.V2FlashLItem.KillSwitchHard;
+        ConfirmTunDisable = _config.V2FlashLItem.ConfirmTunDisable;
+        RefreshEgressGuardStatus();
 
         #endregion System proxy
 
@@ -398,6 +431,14 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         _config.SystemProxyItem.CustomSystemProxyPacPath = CustomSystemProxyPacPath;
         _config.SystemProxyItem.CustomSystemProxyScriptPath = CustomSystemProxyScriptPath;
 
+        //v2FlashL
+        _config.V2FlashLItem ??= new();
+        _config.V2FlashLItem.KillSwitchEnabled = KillSwitchEnabled;
+        _config.V2FlashLItem.KillSwitchHard = KillSwitchHardEnabled;
+        _config.V2FlashLItem.ConfirmTunDisable = ConfirmTunDisable;
+        // User rules are edited only in the dedicated editor; do not overwrite
+        // them with a stale copy held by this dialog.
+
         //tun mode
         _config.TunModeItem.AutoRoute = TunAutoRoute;
         _config.TunModeItem.StrictRoute = TunStrictRoute;
@@ -418,6 +459,11 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         {
             await AutoStartupHandler.UpdateTask(_config);
             AppManager.Instance.Reset();
+            if (!KillSwitchHardEnabled && V2FlashLHost.Current.IsHardKillSwitchArmed)
+            {
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            }
+            StatusBarViewModel.Instance.RefreshKillSwitchStatus();
 
             NoticeManager.Instance.Enqueue(needReboot ? ResUI.NeedRebootTips : ResUI.OperationSuccess);
             RequestClose?.Invoke(this, EventArgs.Empty);

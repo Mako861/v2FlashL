@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using v2rayN.Desktop.Base;
 using v2rayN.Desktop.Common;
 
@@ -18,6 +19,14 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
         clbdestOverride.SelectionChanged += ClbdestOverride_SelectionChanged;
         btnBrowseCustomSystemProxyPacPath.Click += BtnBrowseCustomSystemProxyPacPath_Click;
         btnBrowseCustomSystemProxyScriptPath.Click += BtnBrowseCustomSystemProxyScriptPath_Click;
+        btnOpenV2FlashLArchive.Click += BtnOpenV2FlashLArchive_Click;
+        btnVpnDiagnostics.Click += BtnVpnDiagnostics_Click;
+        btnDisarmV2FlashLHardKillSwitch.Click += async (_, _) => await ViewModel.DisarmHardKillSwitchAsync();
+        btnOpenV2FlashLUserRules.Click += async (_, _) =>
+        {
+            await new V2FlashLUserRulesWindow().ShowDialog(this);
+            StatusBarViewModel.Instance.RefreshKillSwitchStatus();
+        };
 
         clbdestOverride.ItemsSource = Global.destOverrideProtocols;
         _config.Inbound.First().DestOverride?.ForEach(it =>
@@ -234,5 +243,88 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
     private void Window_Loaded(object? sender, RoutedEventArgs e)
     {
         btnCancel.Focus();
+    }
+
+    private void BtnOpenV2FlashLArchive_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = Path.Combine(Utils.GetBinConfigPath(), "v2flashl-archive");
+            Directory.CreateDirectory(path);
+            if (Utils.IsWindows())
+            {
+                ProcUtils.ProcessStart(path);
+            }
+            else if (Utils.IsLinux())
+            {
+                ProcUtils.ProcessStart("xdg-open", path);
+            }
+            else if (Utils.IsMacOS())
+            {
+                ProcUtils.ProcessStart("open", path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"OpenV2FlashLArchive: {ex.GetType().Name}");
+        }
+    }
+
+    private async void BtnVpnDiagnostics_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var script = Path.Combine(Utils.StartupPath(), "tools", "vpn-check-v4.ps1");
+            if (!File.Exists(script))
+            {
+                NoticeManager.Instance.SendMessageEx("Не найден tools/vpn-check-v4.ps1 в папке программы.");
+                return;
+            }
+
+            var report = Utils.GetLogPath($"vpn-diag-{DateTime.Now:yyyyMMdd-HHmmss}.html");
+            btnVpnDiagnostics.IsEnabled = false;
+            NoticeManager.Instance.SendMessageEx("Запускается локальная диагностика VPN. Отчёт не отправляется автоматически.");
+            try
+            {
+                var psi = new ProcessStartInfo("powershell.exe")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = false,
+                };
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(script);
+                psi.ArgumentList.Add("-NoOpen");
+                psi.ArgumentList.Add("-OutFile");
+                psi.ArgumentList.Add(report);
+
+                using var process = Process.Start(psi);
+                if (process is null)
+                {
+                    NoticeManager.Instance.SendMessageEx("Не удалось запустить PowerShell.");
+                    return;
+                }
+                await process.WaitForExitAsync();
+                if (File.Exists(report))
+                {
+                    ProcUtils.ProcessStart(report);
+                }
+                else
+                {
+                    NoticeManager.Instance.SendMessageEx("Отчёт диагностики не создан.");
+                }
+            }
+            finally
+            {
+                btnVpnDiagnostics.IsEnabled = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"VpnDiagnostics: {ex.GetType().Name}");
+            NoticeManager.Instance.SendMessageEx("Ошибка запуска диагностики VPN.");
+        }
     }
 }
