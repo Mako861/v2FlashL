@@ -4,6 +4,7 @@ public static class ConfigTextHandler
 {
     private static readonly string _configRes = Global.ConfigFileName;
     private static readonly string _tag = "ConfigTextHandler";
+    private static readonly SemaphoreSlim SaveConfigLock = new(1, 1);
 
     public static Config Config
     {
@@ -108,8 +109,11 @@ public static class ConfigTextHandler
             EnableTun = false,
             Mtu = 9000,
             IcmpRouting = Global.TunIcmpRoutingPolicies.First(),
-            EnableLegacyProtect = true,
+            // v2FlashL replaces the stock pre-core with Mihomo; the legacy
+            // sing-box protect path is not used.
+            EnableLegacyProtect = false,
         };
+        config.V2FlashLItem ??= new();
         config.GuiItem ??= new();
         if (!Global.RootCertProviders.Contains(config.GuiItem.RootCertProvider))
         {
@@ -119,6 +123,20 @@ public static class ConfigTextHandler
         config.SubscriptionWorkflowItem ??= new();
 
         config.UiItem ??= new();
+        if (!config.V2FlashLItem.ThemeDefaultApplied)
+        {
+            config.V2FlashLItem.ThemeDefaultApplied = true;
+            if (config.UiItem.CurrentTheme.IsNullOrEmpty()
+                || config.UiItem.CurrentTheme.Equals(nameof(ETheme.FollowSystem), StringComparison.OrdinalIgnoreCase))
+            {
+                config.UiItem.CurrentTheme = nameof(ETheme.V2FlashL);
+            }
+        }
+        if (!config.V2FlashLItem.DoubleClickDefaultApplied)
+        {
+            config.V2FlashLItem.DoubleClickDefaultApplied = true;
+            config.UiItem.DoubleClick2Activate = true;
+        }
         config.UiItem.MainColumnItem ??= [];
         config.UiItem.WindowSizeItem ??= [];
         if (config.UiItem.FrozenColumnCount == null)
@@ -135,13 +153,6 @@ public static class ConfigTextHandler
             {
                 config.UiItem.FrozenColumnCount = 0;
             }
-        }
-
-        if (config.UiItem.CurrentLanguage.IsNullOrEmpty())
-        {
-            config.UiItem.CurrentLanguage = Thread.CurrentThread.CurrentCulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.CurrentCultureIgnoreCase)
-                ? Global.Languages.First()
-                : Global.Languages[2];
         }
 
         config.SimpleDNSItem ??= ConfigDbHandler.InitBuiltinSimpleDNS();
@@ -236,6 +247,7 @@ public static class ConfigTextHandler
     /// <returns>0 if successful, -1 if failed</returns>
     public static async Task<int> SaveConfig()
     {
+        await SaveConfigLock.WaitAsync();
         try
         {
             //save temp file
@@ -256,6 +268,10 @@ public static class ConfigTextHandler
         {
             Logging.SaveLog(_tag, ex);
             return -1;
+        }
+        finally
+        {
+            SaveConfigLock.Release();
         }
 
         return 0;

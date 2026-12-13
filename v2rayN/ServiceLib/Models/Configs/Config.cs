@@ -31,6 +31,7 @@ public class Config
     public SubscriptionWorkflowItem SubscriptionWorkflowItem { get; set; } = new();
     public SystemProxyItem SystemProxyItem { get; set; }
     public TunModeItem TunModeItem { get; set; }
+    public V2FlashLItem V2FlashLItem { get; set; } = new();
     public UIItem UiItem { get; set; }
     public WebDavItem WebDavItem { get; set; }
     public List<CoreTypeItem> CoreTypeItem { get; set; }

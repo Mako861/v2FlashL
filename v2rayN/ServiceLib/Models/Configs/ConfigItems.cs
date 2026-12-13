@@ -93,7 +93,7 @@ public class UIItem
     public string CurrentFontFamily { get; set; }
     public int CurrentFontSize { get; set; }
     public bool EnableDragDropSort { get; set; }
-    public bool DoubleClick2Activate { get; set; }
+    public bool DoubleClick2Activate { get; set; } = true;
     public bool AutoHideStartup { get; set; }
     public bool Hide2TrayWhenClose { get; set; }
     public bool MacOSShowInDock { get; set; }
@@ -209,6 +209,21 @@ public class ClashUIItem
     public bool ConnectionsAutoRefresh { get; set; }
     public int ConnectionsRefreshInterval { get; set; } = 2;
     public List<ColumnItem> ConnectionsColumnItem { get; set; }
+}
+
+public class V2FlashLItem
+{
+    public string RoutingMode { get; set; } = "rule";
+    public string UserRulesText { get; set; } = string.Empty;
+    public bool DoubleClickDefaultApplied { get; set; }
+    public bool ThemeDefaultApplied { get; set; }
+    public bool KillSwitchEnabled { get; set; } = true;
+    public bool TunOnly { get; set; } = true;
+    public DateTime? KillSwitchPausedUntil { get; set; }
+    public bool KillSwitchHard { get; set; }
+    public bool HardKillSwitchIntroShown { get; set; }
+    public bool OnboardingShown { get; set; }
+    public bool ConfirmTunDisable { get; set; } = true;
 }
 
 public class SystemProxyItem
