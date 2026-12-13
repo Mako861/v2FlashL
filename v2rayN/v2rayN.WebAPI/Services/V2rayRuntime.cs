@@ -896,9 +896,10 @@ public sealed partial class V2rayRuntime(
             var existingProcessIds = CoreProcessTracker.CaptureExistingProcessIds();
             var expectedExecutablePaths = GetExpectedCoreExecutablePaths(built);
             var expectedConfigPaths = GetExpectedCoreConfigPaths(built);
+            var loadSucceeded = false;
             try
             {
-                await CoreManager.Instance.LoadCore(built.MainResult.Context, built.PreSocksResult?.Context);
+                loadSucceeded = await CoreManager.Instance.LoadCore(built.MainResult.Context, built.PreSocksResult?.Context);
             }
             finally
             {
@@ -907,13 +908,15 @@ public sealed partial class V2rayRuntime(
                     expectedExecutablePaths,
                     expectedConfigPaths));
             }
-            var started = await WaitForListenerAsync(port, cancellationToken);
+            var started = loadSucceeded && await WaitForListenerAsync(port, cancellationToken);
             var processIds = GetActiveCoreProcessIds();
             if (!started || processIds.Length == 0)
             {
-                var failure = !started
-                    ? "The Core process did not open its configured proxy listener."
-                    : "The Web runtime could not identify a live Core child process.";
+                var failure = !loadSucceeded
+                    ? "CoreManager rejected or failed to start the Core."
+                    : !started
+                        ? "The Core process did not open its configured proxy listener."
+                        : "The Web runtime could not identify a live Core child process.";
                 try
                 {
                     await StopCoreAndConfirmAsync(CancellationToken.None);

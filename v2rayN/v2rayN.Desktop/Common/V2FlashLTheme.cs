@@ -1,17 +1,15 @@
 using Avalonia.Media;
-using Avalonia.Threading;
 using ServiceLib.Enums;
 
 namespace v2rayN.Desktop.Common;
 
 /// <summary>
 /// Muted dark violet / antique gold / porcelain palette for v2FlashL.
-/// It is applied as an overlay on top of Semi dark theme so missing tokens
-/// continue to fall back to the upstream dark palette.
+/// The custom variant inherits Semi dark resources for tokens not overridden here.
 /// </summary>
 public static class V2FlashLTheme
 {
-    private static ResourceDictionary? _palette;
+    private static readonly ThemeVariant Variant = new(nameof(ETheme.V2FlashL), ThemeVariant.Dark);
 
     public static bool IsSelected(string? theme)
         => string.Equals(theme, nameof(ETheme.V2FlashL), StringComparison.OrdinalIgnoreCase);
@@ -24,52 +22,26 @@ public static class V2FlashLTheme
             return;
         }
 
-        if (!IsSelected(theme))
+        if (IsSelected(theme))
         {
-            var hadOverlay = _palette is not null && app.Resources.MergedDictionaries.Remove(_palette);
-            // A custom ThemeVariant does not inherit all Semi resource dictionaries,
-            // so the palette must be an overlay on top of the Semi dark theme.
-            app.Resources.ThemeDictionaries.Remove(new ThemeVariant(nameof(ETheme.V2FlashL), ThemeVariant.Dark));
-            var variant = theme switch
+            if (!app.Resources.ThemeDictionaries.ContainsKey(Variant))
             {
-                nameof(ETheme.Dark) => ThemeVariant.Dark,
-                nameof(ETheme.Aquatic) => Semi.Avalonia.SemiTheme.Aquatic,
-                nameof(ETheme.Desert) => Semi.Avalonia.SemiTheme.Desert,
-                nameof(ETheme.Dusk) => Semi.Avalonia.SemiTheme.Dusk,
-                nameof(ETheme.NightSky) => Semi.Avalonia.SemiTheme.NightSky,
-                nameof(ETheme.Light) => ThemeVariant.Light,
-                _ => ThemeVariant.Default
-            };
-            app.RequestedThemeVariant = variant;
-            if (hadOverlay)
-            {
-                // Re-resolve dynamic resources after the overlay dictionary left
-                // the lookup chain. Re-setting the same value next tick forces a
-                // redraw of every open window.
-                Dispatcher.UIThread.Post(() =>
-                {
-                    app.RequestedThemeVariant = ThemeVariant.Default;
-                    Dispatcher.UIThread.Post(() => app.RequestedThemeVariant = variant, DispatcherPriority.Background);
-                }, DispatcherPriority.Background);
+                app.Resources.ThemeDictionaries[Variant] = BuildPalette();
             }
+            app.RequestedThemeVariant = Variant;
             return;
         }
 
-        _palette ??= BuildPalette();
-        if (!app.Resources.MergedDictionaries.Contains(_palette))
+        app.RequestedThemeVariant = theme switch
         {
-            app.Resources.MergedDictionaries.Add(_palette);
-        }
-        app.RequestedThemeVariant = ThemeVariant.Dark;
-    }
-
-    private static void Remove()
-    {
-        if (_palette is null)
-        {
-            return;
-        }
-        Application.Current?.Resources.MergedDictionaries.Remove(_palette);
+            nameof(ETheme.Dark) => ThemeVariant.Dark,
+            nameof(ETheme.Aquatic) => Semi.Avalonia.SemiTheme.Aquatic,
+            nameof(ETheme.Desert) => Semi.Avalonia.SemiTheme.Desert,
+            nameof(ETheme.Dusk) => Semi.Avalonia.SemiTheme.Dusk,
+            nameof(ETheme.NightSky) => Semi.Avalonia.SemiTheme.NightSky,
+            nameof(ETheme.Light) => ThemeVariant.Light,
+            _ => ThemeVariant.Default
+        };
     }
 
     private static ResourceDictionary BuildPalette()

@@ -1709,7 +1709,7 @@ public static class ConfigDbHandler
     {
         var ext = DetectFileExtension(strData);
         var fileName = Utils.GetTempPath($"{Utils.GetGuid(false)}{ext}");
-        await File.WriteAllTextAsync(fileName, strData);
+        await Utils.WriteSensitiveTextAsync(fileName, strData);
 
         var profileItem = new ProfileItem
         {

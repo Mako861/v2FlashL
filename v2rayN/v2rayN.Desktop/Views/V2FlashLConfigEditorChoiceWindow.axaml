@@ -14,9 +14,9 @@
             Text="Что редактировать?" />
         <TextBlock
             Opacity="0.85"
-            Text="Стандартный редактор v2RayN или правила v2FlashL. Наборы правил общие для всех профилей (решение Q-6)."
+            Text="Стандартный редактор или правила v2FlashL. Наборы правил общие для всех профилей (решение Q-6)."
             TextWrapping="Wrap" />
-        <Button x:Name="btnStandard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Стандартные конфигурации v2RayN" />
+        <Button x:Name="btnStandard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Стандартные конфигурации" />
         <Button x:Name="btnUserRules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Правила v2FlashL (Rules)" />
         <Button x:Name="btnGlobalRules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Правила перед Global" />
         <Button x:Name="btnCancel" HorizontalAlignment="Right" Content="Отмена" />

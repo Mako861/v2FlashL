@@ -132,17 +132,115 @@ class PublisherTests(unittest.TestCase):
                 with self.assertRaisesRegex(publish.ReleaseError, error):
                     publish.validate_handoff(self.dist)
 
+    def release_fake(self, exists=False, draft=True, initial=None, drop=(), sizes=None):
+        state = {"exists": exists, "draft": draft, "assets": dict(initial or {})}
+        sizes = sizes or {}
+
+        def invoke(cmd, **kwargs):
+            self.assertEqual(self.dist, kwargs["cwd"])
+            self.assertTrue(kwargs["check"])
+            if cmd[1:3] == ["api", f"repos/{publish.REPO}/commits/{self.tag}"]:
+                output = self.commit + "\n"
+            elif cmd[1:3] == ["api", f"repos/{publish.REPO}/releases/tags/{self.tag}"]:
+                if not state["exists"]:
+                    raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 404: Not Found")
+                output = json.dumps({"draft": state["draft"], "assets": [
+                    {"name": name, "size": size, "state": "uploaded"}
+                    for name, size in state["assets"].items()]})
+            elif cmd[1:3] == ["release", "create"]:
+                self.assertNotIn(self.assets[0]["name"], cmd)
+                state["exists"], state["draft"] = True, True
+                output = ""
+            elif cmd[1:3] == ["release", "upload"]:
+                self.assertIn("--clobber", cmd)
+                name = cmd[4]
+                self.assertEqual(Path(name).name, name)
+                if name not in drop:
+                    state["assets"][name] = sizes.get(name, (self.dist / name).stat().st_size)
+                output = ""
+            elif cmd[1:3] == ["release", "edit"]:
+                state["draft"] = False
+                output = ""
+            else:
+                self.fail(f"Unexpected command: {cmd}")
+            return subprocess.CompletedProcess(cmd, 0, stdout=output)
+        return state, patch.object(publish.subprocess, "run", side_effect=invoke)
+
     def test_publish_verifies_commit_then_creates_draft_then_promotes(self):
-        with self.fake_gh() as run:
+        state, fake = self.release_fake()
+        with fake as run:
             publish.publish(self.dist)
-        api, create, promote = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(["gh", "api", f"repos/{publish.REPO}/commits/{self.tag}", "--jq", ".sha"], api)
-        self.assertEqual(["gh", "release", "create", self.tag], create[:4])
-        self.assertEqual([entry["name"] for entry in self.assets] + [publish.CHECKSUMS, publish.MANIFEST], create[4:10])
-        self.assertIn("--verify-tag", create)
-        self.assertIn("--draft", create)
-        self.assertNotIn("--latest", create)
-        self.assertEqual(["gh", "release", "edit", self.tag, "--repo", publish.REPO, "--draft=false", "--latest"], promote)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(["gh", "api", f"repos/{publish.REPO}/commits/{self.tag}", "--jq", ".sha"], commands[0])
+        self.assertEqual(["gh", "release", "create", self.tag], commands[2][:4])
+        self.assertIn("--draft", commands[2])
+        self.assertEqual([entry["name"] for entry in self.assets] + [publish.CHECKSUMS, publish.MANIFEST],
+                         [cmd[4] for cmd in commands if cmd[1:3] == ["release", "upload"]])
+        self.assertEqual(["gh", "api", f"repos/{publish.REPO}/releases/tags/{self.tag}"], commands[-2])
+        self.assertEqual(["gh", "release", "edit", self.tag, "--repo", publish.REPO, "--draft=false", "--latest"], commands[-1])
+        self.assertFalse(state["draft"])
+
+    def test_missing_remote_assets_block_publication(self):
+        missing = [self.assets[0]["name"], self.assets[2]["name"]]
+        state, fake = self.release_fake(drop=missing)
+        with fake as run, self.assertRaises(publish.ReleaseError) as error:
+            publish.publish(self.dist)
+        for name in missing:
+            self.assertIn(name, str(error.exception))
+        self.assertTrue(state["draft"])
+        self.assertFalse(any(c.args[0][1:3] == ["release", "edit"] for c in run.call_args_list))
+
+    def test_remote_wrong_size_blocks_publication(self):
+        name = self.assets[0]["name"]
+        state, fake = self.release_fake(sizes={name: 1})
+        with fake as run, self.assertRaisesRegex(publish.ReleaseError, "size mismatch.*" + name):
+            publish.publish(self.dist)
+        self.assertTrue(state["draft"])
+        self.assertFalse(any(c.args[0][1:3] == ["release", "edit"] for c in run.call_args_list))
+
+    def test_repair_draft_uploads_only_bad_assets_then_promotes(self):
+        names = [entry["name"] for entry in self.assets] + [publish.CHECKSUMS, publish.MANIFEST]
+        missing, wrong = names[:2]
+        initial = {name: (self.dist / name).stat().st_size for name in names[1:]}
+        initial[wrong] = 1
+        state, fake = self.release_fake(exists=True, initial=initial)
+        with fake as run, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(0, publish.main(["--dist", str(self.dist), "--repair"]))
+        self.assertEqual([missing, wrong], [c.args[0][4] for c in run.call_args_list if c.args[0][1:3] == ["release", "upload"]])
+        self.assertIn("REPAIR PLAN", out.getvalue())
+        self.assertFalse(state["draft"])
+
+    def test_repair_published_does_not_change_latest(self):
+        state, fake = self.release_fake(exists=True, draft=False)
+        with fake as run:
+            publish.publish(self.dist, repair=True)
+        self.assertFalse(state["draft"])
+        self.assertFalse(any(c.args[0][1:3] == ["release", "edit"] for c in run.call_args_list))
+
+    def test_verify_release_is_read_only_and_reports_missing(self):
+        state, fake = self.release_fake(exists=True, draft=False)
+        with fake as run, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(1, publish.main(["--dist", str(self.dist), "--verify-release"]))
+        self.assertIn(self.assets[0]["name"], err.getvalue())
+        self.assertEqual(1, run.call_count)
+        self.assertEqual(["gh", "api", f"repos/{publish.REPO}/releases/tags/{self.tag}"], run.call_args.args[0])
+        self.assertEqual({}, state["assets"])
+
+    def test_transient_upload_is_retried_but_bounded(self):
+        cmd_error = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 503 Service Unavailable")
+        with patch.object(publish.subprocess, "run", side_effect=cmd_error) as run, patch.object(publish.time, "sleep"):
+            with self.assertRaisesRegex(publish.ReleaseError, "after 3 attempt"):
+                publish.upload_asset(self.dist, self.tag, self.assets[0]["name"])
+        self.assertEqual(3, run.call_count)
+
+    def test_verify_complete_release_is_read_only(self):
+        names = [entry["name"] for entry in self.assets] + [publish.CHECKSUMS, publish.MANIFEST]
+        initial = {name: (self.dist / name).stat().st_size for name in names}
+        state, fake = self.release_fake(exists=True, initial=initial)
+        with fake as run:
+            self.assertEqual(0, publish.main(["--dist", str(self.dist), "--verify-release"]))
+        self.assertEqual(1, run.call_count)
+        self.assertTrue(state["draft"])
 
     def test_publish_stops_on_remote_commit_mismatch(self):
         with self.fake_gh(sha="f" * 40) as run:
@@ -151,10 +249,18 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(1, run.call_count)
 
     def test_publish_never_promotes_failed_draft_upload(self):
-        with self.fake_gh(failed_action=["release", "create"]) as run:
-            with self.assertRaisesRegex(publish.ReleaseError, "draft may remain"):
+        def invoke(cmd, **kwargs):
+            if cmd[1:3] == ["release", "upload"]:
+                raise subprocess.CalledProcessError(1, cmd, stderr="permission denied")
+            if cmd[1:3] == ["api", f"repos/{publish.REPO}/commits/{self.tag}"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=self.commit)
+            if cmd[1:3] == ["api", f"repos/{publish.REPO}/releases/tags/{self.tag}"]:
+                raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 404")
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
+        with patch.object(publish.subprocess, "run", side_effect=invoke) as run:
+            with self.assertRaisesRegex(publish.ReleaseError, "Upload failed"):
                 publish.publish(self.dist)
-        self.assertEqual(2, run.call_count)
+        self.assertFalse(any(c.args[0][1:3] == ["release", "edit"] for c in run.call_args_list))
 
 
 if __name__ == "__main__":

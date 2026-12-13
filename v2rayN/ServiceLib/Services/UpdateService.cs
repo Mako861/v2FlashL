@@ -5,51 +5,276 @@ public partial class UpdateService(DownloadService downloadService, Config confi
     private readonly Config? _config = config;
     private readonly Func<bool, string, Task>? _updateFunc = updateFunc;
     private static readonly string _tag = "UpdateService";
+    private static readonly bool _guiUpdateDisabled = V2FlashLConstants.DisableGuiUpdate;
 
     private GitHubReleaseSource ReleaseSource => field ??= new(downloadService, progress => UpdateFunc(false, GetProgressMsg(progress)));
 
-    public async Task CheckUpdateGuiN(bool preRelease, CancellationToken cancellationToken = default)
+    internal sealed record GuiUpdateTarget(string Rid, string Name);
+    private sealed record GuiReleaseDownload(GitHubRelease Release, GitHubReleaseAsset Asset, string Page);
+
+    public Task<string?> CheckUpdateGuiN(bool preRelease, CancellationToken cancellationToken = default) =>
+        CheckUpdateGuiN(preRelease, GetInstalledGuiVersion(), GetGuiUpdateTarget(),
+            () => Utils.GetTempPath(Utils.GetGuid() + ".zip"), cancellationToken);
+
+    internal async Task<string?> CheckUpdateGuiN(bool preRelease, SemanticVersion installedVersion, GuiUpdateTarget? target,
+        Func<string> getTemporaryPath, CancellationToken cancellationToken = default)
     {
-        var url = string.Empty;
-        var fileName = string.Empty;
-
-        downloadService.UpdateCompleted += (sender2, args) =>
+        var releasePage = GetGuiCoreInfo().Url!;
+        if (_guiUpdateDisabled)
         {
-            if (args.Success)
-            {
-                _ = UpdateFunc(false, ResUI.MsgDownloadV2rayCoreSuccessfully);
-                _ = UpdateFunc(true, Utils.UrlEncode(fileName));
-            }
-            else
-            {
-                _ = UpdateFunc(false, args.Msg);
-            }
-        };
-        downloadService.Error += (sender2, args) =>
-        {
-            var ex = args.GetException();
-            var message = ex.Message;
-            if (ex.InnerException != null)
-            {
-                message += " | " + ex.InnerException.Message;
-            }
-            _ = UpdateFunc(false, message);
-        };
-
-        await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, ECoreType.v2rayN));
-        var result = await CheckUpdateAsync(ECoreType.v2rayN, preRelease, cancellationToken);
-        if (result.Success)
-        {
-            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, ECoreType.v2rayN));
-            await UpdateFunc(false, result.Msg);
-
-            url = result.Url!;
-            fileName = Utils.GetTempPath(Utils.GetGuid());
-            await downloadService.DownloadFileAsync(new() { FileUrl = url, FilePath = fileName }, cancellationToken);
+            await UpdateFunc(false, WithManualUpdate("Автообновление отключено в этой сборке.", releasePage));
+            return null;
         }
-        else
+
+        try
         {
-            await UpdateFunc(false, result.Msg);
+            await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, ECoreType.v2rayN));
+            var (status, download) = await FindGuiRelease(preRelease, installedVersion, target, cancellationToken);
+            if (download is null)
+            {
+                await UpdateFunc(false, status.Msg!);
+                return null;
+            }
+
+            releasePage = download.Page;
+            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, ECoreType.v2rayN));
+            using var client = new HttpClient(downloadService.Handler, false)
+            {
+                Timeout = Global.ProxyFetch,
+                MaxResponseContentBufferSize = 1024 * 1024,
+            };
+            var expectedSha256 = await GetExpectedGuiSha256(client, download, target!, cancellationToken);
+            await UpdateFunc(false, $"{ResUI.Downloading} {download.Asset.Name}");
+            var filePath = getTemporaryPath();
+            await DownloadVerifiedGuiZip(client, download.Asset, expectedSha256, filePath, cancellationToken);
+            return filePath;
+        }
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            Logging.SaveLog(_tag, ex);
+            await UpdateFunc(false, "Обновление v2FlashL отменено.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var detail = ex is InvalidDataException ? ex.Message : $"Не удалось загрузить обновление v2FlashL: {ex.Message}";
+            var message = WithManualUpdate(detail, releasePage);
+            Logging.SaveLog($"{_tag}: {message}", ex);
+            await UpdateFunc(false, message);
+            return null;
+        }
+    }
+
+    internal static GuiUpdateTarget? GetGuiUpdateTarget(OSPlatform platform, Architecture architecture, bool windowsDesktop)
+    {
+        var (arch, fileArch) = architecture switch
+        {
+            Architecture.X64 => ("x64", "64"),
+            Architecture.Arm64 => ("arm64", "arm64"),
+            Architecture.RiscV64 when platform == OSPlatform.Linux => ("riscv64", "riscv64"),
+            Architecture.LoongArch64 when platform == OSPlatform.Linux => ("loong64", "loong64"),
+            _ => (null, null),
+        };
+        if (arch is null)
+        {
+            return null;
+        }
+
+        if (platform == OSPlatform.Windows)
+        {
+            var suffix = windowsDesktop ? "-desktop" : "";
+#if V2RAYN_IS_AOT
+            suffix += "-aot";
+#endif
+            return new($"win-{arch}", $"v2FlashL-windows-{fileArch}{suffix}.zip");
+        }
+        if (platform == OSPlatform.Linux)
+        {
+            return new($"linux-{arch}", $"v2FlashL-linux-{fileArch}.zip");
+        }
+        if (platform == OSPlatform.OSX)
+        {
+            return new($"osx-{arch}", $"v2FlashL-macos-{fileArch}.zip");
+        }
+        return null;
+    }
+
+    private static GuiUpdateTarget? GetGuiUpdateTarget()
+    {
+        var architecture = RuntimeInformation.ProcessArchitecture;
+        if (Utils.IsWindows())
+        {
+            var desktop = File.Exists(Path.Combine(Utils.GetBaseDirectory(), "libHarfBuzzSharp.dll"));
+            return GetGuiUpdateTarget(OSPlatform.Windows, architecture, desktop);
+        }
+        if (Utils.IsLinux())
+        {
+            return GetGuiUpdateTarget(OSPlatform.Linux, architecture, false);
+        }
+        return Utils.IsMacOS() ? GetGuiUpdateTarget(OSPlatform.OSX, architecture, false) : null;
+    }
+
+    private static CoreInfo GetGuiCoreInfo() => CoreInfoManager.Instance.GetCoreInfo(ECoreType.v2rayN)!;
+
+    private static SemanticVersion GetInstalledGuiVersion() => SemanticVersion.ParseOrZero(Utils.GetVersionInfoFull());
+
+    private static string WithManualUpdate(string message, string page) =>
+        $"{message} Откройте страницу релиза и обновитесь вручную: {page}";
+
+    private static bool IsHttpsUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0;
+
+    private async Task<(UpdateResult Status, GuiReleaseDownload? Download)> FindGuiRelease(bool preRelease,
+        SemanticVersion installedVersion, GuiUpdateTarget? target, CancellationToken cancellationToken)
+    {
+        var coreInfo = GetGuiCoreInfo();
+        var release = await ReleaseSource.GetLatestGuiRelease(coreInfo, preRelease, cancellationToken);
+        if (release is null || !SemanticVersion.TryParse(release.TagName, out var remoteVersion) || remoteVersion is null)
+        {
+            return Unavailable("Не удалось определить версию релиза v2FlashL.", coreInfo.Url!);
+        }
+        if (installedVersion >= remoteVersion)
+        {
+            return (new UpdateResult(false, string.Format(ResUI.IsLatestN, ECoreType.v2rayN, installedVersion.ToStandardVersionString("v"))), null);
+        }
+
+        var page = IsHttpsUrl(release.HtmlUrl) ? release.HtmlUrl! : $"{coreInfo.Url}/tag/{Uri.EscapeDataString(release.TagName!)}";
+        if (target is null)
+        {
+            return Unavailable("Встроенное обновление для этой платформы недоступно.", page);
+        }
+        var asset = release.Assets?.Find(a => string.Equals(a.Name, target.Name, StringComparison.Ordinal)
+            && (a.State is null or "uploaded") && a.Size > 0 && IsHttpsUrl(a.BrowserDownloadUrl));
+        if (asset is null)
+        {
+            return Unavailable($"В релизе {release.TagName} нет файла {target.Name} ({target.Rid}).", page);
+        }
+
+        return (new UpdateResult(true, remoteVersion) { Url = asset.BrowserDownloadUrl }, new(release, asset, page));
+
+        static (UpdateResult, GuiReleaseDownload?) Unavailable(string reason, string page)
+        {
+            var message = WithManualUpdate(reason, page);
+            Logging.SaveLog($"{_tag}: {message}");
+            return (new UpdateResult(false, message), null);
+        }
+    }
+
+    private static async Task<string> GetExpectedGuiSha256(HttpClient client, GuiReleaseDownload download,
+        GuiUpdateTarget target, CancellationToken cancellationToken)
+    {
+        var manifest = download.Release.Assets?.Find(asset => asset.Name == "release-manifest.json");
+        if (manifest is null)
+        {
+            var digest = download.Asset.Digest;
+            if (digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) && IsSha256(digest[7..]))
+            {
+                return digest[7..];
+            }
+            throw new InvalidDataException("Целостность ZIP не подтверждена: в релизе нет release-manifest.json и GitHub не указал SHA-256 файла.");
+        }
+        if (manifest.State is not (null or "uploaded") || !IsHttpsUrl(manifest.BrowserDownloadUrl))
+        {
+            throw new InvalidDataException("Не удалось получить release-manifest.json этого релиза.");
+        }
+
+        using var json = JsonDocument.Parse(await client.GetStringAsync(manifest.BrowserDownloadUrl, cancellationToken));
+        if (json.RootElement.ValueKind != JsonValueKind.Object
+            || GetJsonString(json.RootElement, "tag") != download.Release.TagName
+            || !json.RootElement.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("Некорректный release-manifest.json или манифест другого релиза.");
+        }
+
+        var matches = assets.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object
+            && GetJsonString(a, "rid") == target.Rid && GetJsonString(a, "name") == target.Name).ToList();
+        if (matches.Count != 1)
+        {
+            throw new InvalidDataException($"В release-manifest.json нет однозначной записи для {target.Name} ({target.Rid}).");
+        }
+        var entry = matches[0];
+        if (!entry.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number
+            || !size.TryGetInt64(out var expectedSize) || expectedSize != download.Asset.Size)
+        {
+            throw new InvalidDataException($"Размер {target.Name} в release-manifest.json не совпадает с данными GitHub.");
+        }
+        var sha256 = GetJsonString(entry, "sha256");
+        if (!IsSha256(sha256))
+        {
+            throw new InvalidDataException($"В release-manifest.json нет корректного SHA-256 для {target.Name}.");
+        }
+        return sha256!;
+    }
+
+    private static string? GetJsonString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool IsSha256(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    private async Task DownloadVerifiedGuiZip(HttpClient client, GitHubReleaseAsset asset, string expectedSha256,
+        string filePath, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(30));
+        var token = timeout.Token;
+        var created = false;
+        try
+        {
+            using var response = await client.GetAsync(asset.BrowserDownloadUrl, HttpCompletionOption.ResponseHeadersRead, token);
+            response.EnsureSuccessStatusCode();
+            await using var source = await response.Content.ReadAsStreamAsync(token);
+            await using var destination = new FileStream(filePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, useAsync: true);
+            created = true;
+            var buffer = new byte[81920];
+            var progress = Stopwatch.StartNew();
+            long received = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, token)) > 0)
+            {
+                received += read;
+                if (received > asset.Size)
+                {
+                    throw new InvalidDataException($"Размер скачанного ZIP {asset.Name} превышает ожидаемый ({asset.Size} байт).");
+                }
+                await destination.WriteAsync(buffer.AsMemory(0, read), token);
+                if (progress.Elapsed >= TimeSpan.FromSeconds(1))
+                {
+                    await UpdateFunc(false, $"{ResUI.Downloading} {Utils.HumanFy(received / 1024)}/{Utils.HumanFy(asset.Size / 1024)}");
+                    progress.Restart();
+                }
+            }
+            if (received != asset.Size)
+            {
+                throw new InvalidDataException($"Размер скачанного ZIP {asset.Name} не совпадает с ожидаемым ({received} вместо {asset.Size} байт).");
+            }
+
+            destination.Position = 0;
+            var hash = Convert.ToHexString(await SHA256.HashDataAsync(destination, token));
+            if (!hash.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"SHA-256 скачанного ZIP {asset.Name} не совпадает с ожидаемым.");
+            }
+            token.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            if (created)
+            {
+                DeleteGuiUpdateFile(filePath);
+            }
+            throw;
+        }
+    }
+
+    internal static void DeleteGuiUpdateFile(string filePath)
+    {
+        try
+        {
+            File.Delete(filePath);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"{_tag}: {filePath}", ex);
         }
     }
 
@@ -119,6 +344,24 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         }
 
         var checkPreRelease = CoreInfoManager.Instance.GetCheckPreRelease(type, preRelease);
+        if (type == ECoreType.v2rayN)
+        {
+            try
+            {
+                var (status, _) = await FindGuiRelease(checkPreRelease, GetInstalledGuiVersion(), GetGuiUpdateTarget(), cancellationToken);
+                return status;
+            }
+            catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+            {
+                Logging.SaveLog(_tag, ex);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog(_tag, ex);
+                return new UpdateResult(false, WithManualUpdate($"Не удалось проверить обновление v2FlashL: {ex.Message}", GetGuiCoreInfo().Url!));
+            }
+        }
         return await CheckUpdateAsync(type, checkPreRelease, cancellationToken);
     }
 
@@ -285,13 +528,6 @@ public partial class UpdateService(DownloadService downloadService, Config confi
                         url = string.Format(coreUrl, version, version.ToString().RemovePrefix("v"));
                         break;
                     }
-                case ECoreType.v2rayN:
-                    {
-                        curVersion = SemanticVersion.ParseOrZero(Utils.GetVersionInfoFull());
-                        message = string.Format(ResUI.IsLatestN, type, curVersion.ToStandardVersionString("v"));
-                        url = string.Format(coreUrl, version);
-                        break;
-                    }
                 default:
                     throw new ArgumentException("Type");
             }
@@ -316,29 +552,12 @@ public partial class UpdateService(DownloadService downloadService, Config confi
     {
         if (Utils.IsWindows())
         {
-            var url = RuntimeInformation.ProcessArchitecture switch
+            return RuntimeInformation.ProcessArchitecture switch
             {
                 Architecture.Arm64 => coreInfo?.DownloadUrlWinArm64,
                 Architecture.X64 => coreInfo?.DownloadUrlWin64,
                 _ => null,
             };
-
-            if (coreInfo?.CoreType != ECoreType.v2rayN)
-            {
-                return url;
-            }
-
-            //Check for avalonia desktop windows version
-            if (File.Exists(Path.Combine(Utils.GetBaseDirectory(), "libHarfBuzzSharp.dll")))
-            {
-                url = url?.Replace(".zip", "-desktop.zip");
-            }
-
-#if V2RAYN_IS_AOT
-            url = url?.Replace(".zip", "-aot.zip");
-#endif
-
-            return url;
         }
         else if (Utils.IsLinux())
         {

@@ -24,6 +24,32 @@ public class CoreUpdateWorkflowTests
     }
 
     [Test]
+    public async Task CoreVersionMustMatchTheSelectedRelease()
+    {
+        var expected = new SemanticVersion("v1.19.31");
+        await CoreExecutableVersionCheck.MatchesVersion("Mihomo Meta v1.19.31 linux amd64 with go1.26.8", "Mihomo", expected).Should().BeTrue();
+        await CoreExecutableVersionCheck.MatchesVersion("Mihomo Meta v1.19.30 linux amd64", "Mihomo", expected).Should().BeFalse();
+        await CoreExecutableVersionCheck.MatchesVersion("Mihomo Meta v1.19.31-rc1 linux amd64", "Mihomo", expected).Should().BeFalse();
+        await CoreExecutableVersionCheck.MatchesVersion("Xray 1.19.31", "Mihomo", expected).Should().BeFalse();
+    }
+
+    [Test]
+    public async Task CandidateRemovesOlderHigherPriorityAliases()
+    {
+        using var directory = new TemporaryDirectory();
+        var info = CoreInfoManager.Instance.GetCoreInfo(ECoreType.mihomo)!;
+        var aliases = info.CoreExes!.Select(Utils.GetExeName).ToArray();
+        if (aliases.Length < 2) throw new InvalidOperationException("Test requires at least two aliases.");
+        var oldAlias = Path.Combine(directory.Path, aliases[0]);
+        var newAlias = Path.Combine(directory.Path, aliases[1]);
+        await File.WriteAllTextAsync(oldAlias, "old");
+        await File.WriteAllTextAsync(newAlias, "new");
+        V2rayRuntime.RemoveShadowingCoreAliases(info, directory.Path, aliases[1]);
+        await File.Exists(oldAlias).Should().BeFalse();
+        await File.Exists(newAlias).Should().BeTrue();
+    }
+
+    [Test]
     public async Task XraySingBoxAndMihomoPackagesAreStagedUsingTheirNativeArchiveFormats()
     {
         using var directory = new TemporaryDirectory();

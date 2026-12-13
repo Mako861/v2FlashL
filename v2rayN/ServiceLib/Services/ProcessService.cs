@@ -2,6 +2,7 @@ namespace ServiceLib.Services;
 
 public class ProcessService : IDisposable
 {
+    private static readonly string _tag = "ProcessService";
     private readonly Process _process;
     private readonly Func<bool, string, Task>? _updateFunc;
     private bool _isDisposed;
@@ -115,13 +116,20 @@ public class ProcessService : IDisposable
             catch { }
 
             // Do not let a new core start while the old process (and its TUN
-            // device) is still shutting down.
+            // device) is still shutting down. A timeout means the kill did not
+            // take effect; this must be visible instead of silently ignored.
+            var stopped = false;
             try
             {
-                _process.WaitForExit(5000);
+                stopped = _process.WaitForExit(5000);
             }
-            catch
+            catch (Exception ex)
             {
+                Logging.SaveLog(_tag, ex);
+            }
+            if (!stopped)
+            {
+                Logging.SaveLog($"{_tag}: process {Id} did not exit within 5 s after kill; a new core may not start cleanly");
             }
 
             await Task.Delay(100);

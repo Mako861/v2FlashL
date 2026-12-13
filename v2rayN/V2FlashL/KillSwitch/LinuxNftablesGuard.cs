@@ -11,13 +11,17 @@ public sealed class LinuxNftablesGuard : IEgressGuard
 
     public async Task<EgressGuardResult> ArmAsync(EgressGuardOptions options)
     {
-        // Recreate the table so a previous partial run cannot interfere.
-        await RunNftAsync($"delete table inet {Table}", null);
-        var script = KillSwitchRuleBuilder.BuildNftablesScript(options);
-        var result = await RunNftAsync($"-f -", script);
+        // Apply delete + create as one nft transaction: either the old table
+        // stays untouched (no unprotected window, no lost previous rules) or
+        // the new ruleset replaces it atomically.
+        var existing = await RunNftAsync($"list table inet {Table}", null);
+        var script = (existing.Ok ? $"delete table inet {Table}\n" : string.Empty)
+            + KillSwitchRuleBuilder.BuildNftablesScript(options);
+        var result = await RunNftAsync("-f -", script);
         if (!result.Ok)
         {
-            await RunNftAsync($"delete table inet {Table}", null);
+            // Keep the platform's real state rather than assuming disarmed.
+            _armed = (await RunNftAsync($"list table inet {Table}", null)).Ok;
             return result;
         }
         GuardMarker.Write();
@@ -46,13 +50,21 @@ public sealed class LinuxNftablesGuard : IEgressGuard
 
     public Task<EgressGuardResult> RecoverStaleAsync() => DisarmAsync();
 
-    private static async Task<EgressGuardResult> RunNftAsync(string arguments, string? stdin)
+    private static async Task<EgressGuardResult> RunNftAsync(string arguments, string? stdin, int maxOutputChars = 200)
     {
         if (Environment.IsPrivilegedProcess)
         {
-            return await FirewallCommand.RunAsync("nft", arguments, stdin);
+            return await FirewallCommand.RunAsync("nft", arguments, stdin, maxOutputChars: maxOutputChars);
         }
-        // TUN already requires elevated privileges; try non-interactive sudo.
-        return await FirewallCommand.RunAsync("sudo", $"-n nft {arguments}", stdin);
+        // TUN may have been started with an interactive sudo password while this
+        // process is not root; sudo -n would then fail to arm the guard. Pass the
+        // already obtained password on stdin (never on the command line).
+        var password = ServiceLib.Manager.AppManager.Instance.LinuxSudoPwd;
+        if (!string.IsNullOrEmpty(password))
+        {
+            var payload = password + "\n" + (stdin ?? string.Empty);
+            return await FirewallCommand.RunAsync("sudo", $"-S nft {arguments}", payload, maxOutputChars: maxOutputChars);
+        }
+        return await FirewallCommand.RunAsync("sudo", $"-n nft {arguments}", stdin, maxOutputChars: maxOutputChars);
     }
 }

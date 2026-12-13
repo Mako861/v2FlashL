@@ -34,6 +34,31 @@ public class GitHubReleaseSource(DownloadService downloadService, Func<GitHubRel
         return await GetTagViaLatestRedirect(coreInfo, cancellationToken);
     }
 
+    internal async Task<GitHubRelease?> GetLatestGuiRelease(CoreInfo coreInfo, bool preRelease, CancellationToken cancellationToken)
+    {
+        await Report(coreInfo, EGitHubReleaseStage.ReleasesApi);
+
+        using var client = new HttpClient(downloadService.Handler, false)
+        {
+            Timeout = Global.ProxyFetch,
+            MaxResponseContentBufferSize = 8 * 1024 * 1024,
+        };
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
+        var url = preRelease ? coreInfo.ReleaseApiUrl : $"{coreInfo.ReleaseApiUrl}/latest";
+        var response = await client.GetStringAsync(url, cancellationToken);
+        if (!preRelease)
+        {
+            var release = JsonUtils.Deserialize<GitHubRelease>(response);
+            return release is { Draft: false, Prerelease: false } ? release : null;
+        }
+
+        // For the GUI, only consider published releases, not git tags without asset metadata.
+        return JsonUtils.Deserialize<List<GitHubRelease>>(response)?
+            .Where(release => !release.Draft && SemanticVersion.TryParse(release.TagName, out _))
+            .MaxBy(release => SemanticVersion.ParseOrZero(release.TagName));
+    }
+
     private async Task Report(CoreInfo coreInfo, EGitHubReleaseStage stage)
     {
         if (progressFunc == null)

@@ -50,7 +50,7 @@ public class KillSwitchTests
     {
         var rules = KillSwitchRuleBuilder.BuildPfRules(Options());
 
-        await Assert.That(rules).Contains("block drop out all");
+        await Assert.That(rules).Contains("block drop out quick all");
         await Assert.That(rules).Contains("pass out quick on lo0 all");
         await Assert.That(rules).Contains("pass out quick user root all");
         await Assert.That(rules).Contains("pass out quick to 192.168.0.0/16 all");
@@ -176,5 +176,56 @@ public class KillSwitchTests
         var result = await new WindowsWfpGuard().ArmAsync(Options());
         await Assert.That(result.Ok).IsFalse();
         await Assert.That(result.Message).Contains("Windows");
+    }
+
+    [Test]
+    public async Task PfRulesPermitBeforeTheQuickCatchAll()
+    {
+        var rules = KillSwitchRuleBuilder.BuildPfRules(Options());
+        var lines = rules.Split('\n').Where(l => l.Trim().Length > 0).ToList();
+
+        var blockIndex = lines.FindIndex(l => l.Trim().StartsWith("block drop out quick all", StringComparison.Ordinal));
+        var lastPassIndex = lines.FindLastIndex(l => l.Trim().StartsWith("pass out quick", StringComparison.Ordinal));
+        await Assert.That(blockIndex).IsGreaterThan(lastPassIndex);
+    }
+
+    [Test]
+    public async Task PfAnchorIsReachableFromStockMacOsRuleset()
+    {
+        var anchor = KillSwitchRuleBuilder.PfAnchor;
+        const string mainRules = """
+            scrub-anchor "com.apple/*" all fragment reassemble
+            nat-anchor "com.apple/*" all
+            rdr-anchor "com.apple/*" all
+            dummynet-anchor "com.apple/*" all
+            anchor "com.apple/*" all
+            load anchor "com.apple" from "/etc/pf.anchors/com.apple"
+            """;
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable(anchor, mainRules)).IsTrue();
+    }
+
+    [Test]
+    public async Task OldRootLevelPfAnchorIsNotReachable()
+    {
+        const string mainRules = "anchor \"com.apple/*\" all";
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable("v2flashl", mainRules)).IsFalse();
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable(KillSwitchRuleBuilder.PfAnchor, mainRules)).IsTrue();
+    }
+
+    [Test]
+    public async Task PfAnchorReachabilityFailsWhenAQuickPassPrecedesTheAnchor()
+    {
+        const string mainRules = """
+            pass out quick all
+            anchor "com.apple/*" all
+            """;
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable(KillSwitchRuleBuilder.PfAnchor, mainRules)).IsFalse();
+    }
+
+    [Test]
+    public async Task PfAnchorReachabilityFailsWithoutAnyAnchorReference()
+    {
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable(KillSwitchRuleBuilder.PfAnchor, "")).IsFalse();
+        await Assert.That(KillSwitchRuleBuilder.IsPfAnchorReachable(KillSwitchRuleBuilder.PfAnchor, "pass out all")).IsFalse();
     }
 }

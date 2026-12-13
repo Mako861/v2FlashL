@@ -729,9 +729,10 @@ public sealed partial class V2rayRuntime
             var stagedExecutable = FindCoreExecutable(coreInfo, packagePath)
                 ?? throw new InvalidDataException($"The downloaded {coreType} archive does not contain a usable executable.");
             await Utils.SetLinuxChmod(stagedExecutable);
-            var versionOutput = await VerifyCoreExecutableAsync(coreType, coreInfo, stagedExecutable, cancellationToken);
+            var expectedVersion = check.Version ?? throw new InvalidDataException("The update has no expected version.");
+            var versionOutput = await VerifyCoreExecutableAsync(coreType, coreInfo, stagedExecutable, expectedVersion, cancellationToken);
 
-            return new CoreUpdateStage(coreType, installPath, archivePath, packagePath, versionOutput);
+            return new CoreUpdateStage(coreType, installPath, archivePath, packagePath, versionOutput, expectedVersion);
         }
         catch
         {
@@ -788,10 +789,13 @@ public sealed partial class V2rayRuntime
 
             var coreInfo = CoreInfoManager.Instance.GetCoreInfo(stage.CoreType)
                 ?? throw new InvalidOperationException($"{stage.CoreType} version metadata is unavailable.");
+            var stagedExecutable = FindCoreExecutable(coreInfo, stage.PackagePath)
+                ?? throw new InvalidDataException($"The staged {stage.CoreType} directory has no executable.");
+            RemoveShadowingCoreAliases(coreInfo, candidatePath, Path.GetFileName(stagedExecutable));
             var candidateExecutable = FindCoreExecutable(coreInfo, candidatePath)
                 ?? throw new InvalidDataException($"The prepared {stage.CoreType} directory has no executable.");
             await Utils.SetLinuxChmod(candidateExecutable);
-            await VerifyCoreExecutableAsync(stage.CoreType, coreInfo, candidateExecutable, cancellationToken);
+            await VerifyCoreExecutableAsync(stage.CoreType, coreInfo, candidateExecutable, stage.ExpectedVersion, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             PublishCoreUpdateProgress(stage.CoreType, "stopping-core", isComplete: false, success: false, originalCoreWasRunning, stage.VersionOutput,
@@ -825,6 +829,14 @@ public sealed partial class V2rayRuntime
             }
 
             await CoreManager.Instance.Init(Config, OnCoreMessageAsync);
+            var actualExecutable = CoreInfoManager.Instance.GetCoreExecFile(coreInfo, out var missingExecutable);
+            var installedExpected = Path.Combine(installPath, Path.GetFileName(candidateExecutable));
+            if (string.IsNullOrEmpty(actualExecutable) || !Path.GetFullPath(actualExecutable).Equals(
+                    Path.GetFullPath(installedExpected), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"The installed executable is not the verified candidate: {missingExecutable}");
+            }
+            await VerifyCoreExecutableAsync(stage.CoreType, coreInfo, actualExecutable, stage.ExpectedVersion, cancellationToken);
             if (stage.CoreType == ECoreType.Xray)
             {
                 _xrayPath = FindXrayExecutable(out var missingXrayMessage);
@@ -992,17 +1004,31 @@ public sealed partial class V2rayRuntime
         ECoreType coreType,
         CoreInfo coreInfo,
         string executablePath,
+        SemanticVersion expectedVersion,
         CancellationToken cancellationToken)
     {
         var versionArgument = coreInfo.VersionArg
             ?? throw new InvalidDataException($"{coreType} has no version-check command configured.");
         var versionOutput = await Utils.GetCliWrapOutput(executablePath, versionArgument, cancellationToken);
         var expectedName = coreInfo.Match ?? coreType.ToString();
-        if (!CoreExecutableVersionCheck.IsValid(versionOutput, expectedName))
+        if (!CoreExecutableVersionCheck.MatchesVersion(versionOutput, expectedName, expectedVersion))
         {
-            throw new InvalidDataException($"The staged {coreType} executable did not pass its version check.");
+            throw new InvalidDataException($"The {coreType} executable did not report expected version {expectedVersion}.");
         }
         return versionOutput!.Trim();
+    }
+
+    internal static void RemoveShadowingCoreAliases(CoreInfo coreInfo, string directory, string stagedName)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var name in coreInfo.CoreExes ?? [])
+        {
+            var executable = Utils.GetExeName(name);
+            if (string.Equals(executable, stagedName, comparison)) return;
+            var path = Path.Combine(directory, executable);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        throw new InvalidDataException("The staged executable is not a recognized core alias.");
     }
 
     private static string? FindCoreExecutable(CoreInfo coreInfo, string directory) =>
@@ -1415,7 +1441,7 @@ public sealed partial class V2rayRuntime
         }
     }
 
-    internal sealed record CoreUpdateStage(ECoreType CoreType, string InstallPath, string ArchivePath, string PackagePath, string VersionOutput);
+    internal sealed record CoreUpdateStage(ECoreType CoreType, string InstallPath, string ArchivePath, string PackagePath, string VersionOutput, SemanticVersion ExpectedVersion);
     private sealed record CoreUpdateCheckResult(UpdateResult Result, bool IsUpToDate);
     private sealed record CoreUpdateBatchCheck(ECoreType CoreType, UpdateResult Check, bool IsUpToDate, bool CheckFailed = false);
     private sealed record CoreUpdatePrepareResult(CoreUpdateStage? Stage, UpdateResult Check);

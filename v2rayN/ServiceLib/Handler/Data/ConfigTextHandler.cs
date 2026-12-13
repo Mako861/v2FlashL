@@ -270,10 +270,11 @@ public static class ConfigTextHandler
             {
                 return -1;
             }
-            await File.WriteAllTextAsync(tempPath, content);
+            await Utils.WriteSensitiveTextAsync(tempPath, content);
 
             //rename
             File.Move(tempPath, resPath, true);
+            Utils.RestrictSensitiveFile(resPath);
         }
         catch (Exception ex)
         {

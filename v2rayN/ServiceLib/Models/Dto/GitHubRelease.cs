@@ -16,7 +16,9 @@ public class GitHubReleaseAsset
 
     [JsonPropertyName("state")] public string? State { get; set; }
 
-    [JsonPropertyName("size")] public int Size { get; set; }
+    [JsonPropertyName("size")] public long Size { get; set; }
+
+    [JsonPropertyName("digest")] public string? Digest { get; set; }
 
     [JsonPropertyName("download_count")] public int DownloadCount { get; set; }
 
@@ -53,9 +55,9 @@ public class GitHubRelease
 
     [JsonPropertyName("created_at")] public DateTime CreatedAt { get; set; }
 
-    [JsonPropertyName("published_at")] public DateTime PublishedAt { get; set; }
+    [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
 
-    [JsonPropertyName("assets")] public List<GitHubReleaseAsset> Assets { get; set; }
+    [JsonPropertyName("assets")] public List<GitHubReleaseAsset>? Assets { get; set; }
 
     [JsonPropertyName("tarball_url")] public string? TarballUrl { get; set; }
 

@@ -1,4 +1,3 @@
-using Semi.Avalonia;
 using v2rayN.Desktop.Common;
 
 namespace v2rayN.Desktop.ViewModels;
@@ -78,16 +77,6 @@ public partial class ThemeSettingViewModel : MyReactiveObject
 
     private void ModifyTheme()
     {
-        var app = Application.Current;
-        if (app is null)
-        {
-            return;
-        }
-        if (V2FlashLTheme.IsSelected(CurrentTheme))
-        {
-            V2FlashLTheme.Apply(CurrentTheme);
-            return;
-        }
         V2FlashLTheme.Apply(CurrentTheme);
     }
 

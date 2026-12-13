@@ -24,6 +24,11 @@ public class CoreManager
     private bool _shuttingDown;
     private DateTime _startedAtUtc;
     private bool _runningPairUsesTun;
+    private Timer? _tunWatchdog;
+    private long _tunWatchdogGeneration;
+    private int _tunWatchdogMisses;
+    private const int TunWatchdogIntervalMs = 2000;
+    private const int TunWatchdogMissLimit = 3;
     private Func<bool, string, Task>? _updateFunc;
     private const string _tag = "CoreHandler";
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _validatedConfigs = new();
@@ -236,6 +241,21 @@ public class CoreManager
                 return false;
             }
 
+            // Process liveness and the local bridge do not prove that the TUN
+            // adapter exists. The health indicator and the application-proxy
+            // bypass in ConnectionHandler key off managed state, so a managed
+            // pair must not be reported as running before its TUN is up.
+            if (managed)
+            {
+                var tunReady = await WaitForManagedTunAsync(token);
+                CheckLoad();
+                if (!tunReady)
+                {
+                    await UpdateFunc(true, "Ядра запущены, но TUN-интерфейс не поднялся. Подключение остановлено, чтобы трафик не шёл в обход туннеля.");
+                    return false;
+                }
+            }
+
             await V2FlashLHost.Current.OnCoreStartedAsync(managed ? preContext : null);
             await UpdateFunc(true, node.GetSummary());
             Logging.SaveLog($"{_tag}: startup total {startupWatch.ElapsedMilliseconds} ms");
@@ -247,6 +267,10 @@ public class CoreManager
                 _runningPairUsesTun = usesTun;
                 _startedAtUtc = DateTime.UtcNow;
                 SubscribeExits();
+                if (managed && usesTun)
+                {
+                    StartTunWatchdog(generation);
+                }
                 started = true;
             }
             return true;
@@ -306,6 +330,111 @@ public class CoreManager
         }
     }
 
+    /// <summary>
+    /// Watches the managed TUN adapter while the pair is running. Process
+    /// liveness alone does not prove the tunnel still exists: a deleted or
+    /// broken adapter with live processes would leak traffic outside the
+    /// tunnel. A short grace period avoids reacting to a transient reset.
+    /// </summary>
+    private void StartTunWatchdog(long generation)
+    {
+        StopTunWatchdog();
+        _tunWatchdogGeneration = generation;
+        _tunWatchdogMisses = 0;
+        _tunWatchdog = new Timer(_ => OnTunWatchdogTick(), null, TunWatchdogIntervalMs, TunWatchdogIntervalMs);
+    }
+
+    private void StopTunWatchdog()
+    {
+        var timer = Interlocked.Exchange(ref _tunWatchdog, null);
+        timer?.Dispose();
+    }
+
+    private void OnTunWatchdogTick()
+    {
+        try
+        {
+            var generation = _tunWatchdogGeneration;
+            if (Volatile.Read(ref _shuttingDown)
+                || !IsCurrentGeneration(generation)
+                || !IsManagedCoreRunning
+                || !_runningPairUsesTun
+                || _config?.TunModeItem?.EnableTun == false)
+            {
+                return;
+            }
+            if (TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName))
+            {
+                Interlocked.Exchange(ref _tunWatchdogMisses, 0);
+                return;
+            }
+            if (Interlocked.Increment(ref _tunWatchdogMisses) < TunWatchdogMissLimit)
+            {
+                return;
+            }
+            Interlocked.Exchange(ref _tunWatchdogMisses, 0);
+            _ = HandleTunLostAsync(generation);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+        }
+    }
+
+    private async Task HandleTunLostAsync(long generation)
+    {
+        if (!IsCurrentGeneration(generation))
+        {
+            return;
+        }
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            if (Volatile.Read(ref _shuttingDown)
+                || !IsCurrentGeneration(generation)
+                || !IsManagedCoreRunning
+                || !_runningPairUsesTun
+                || _config?.TunModeItem?.EnableTun == false)
+            {
+                return;
+            }
+            StopTunWatchdog();
+            Logging.SaveLog($"{_tag}: managed TUN adapter disappeared while the cores were alive; stopping the pair");
+            await UpdateFunc(true, "TUN-интерфейс пропал при живых ядрах. Подключение остановлено, чтобы трафик не шёл в обход туннеля; при включённом Kill Switch сеть блокируется.");
+            await V2FlashLHost.Current.OnCoreFailedAsync("unexpected-core-exit");
+            await StopPairAsync();
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Waits until the managed Mihomo TUN adapter is actually up. The adapter
+    /// appears asynchronously after the core starts; a bounded wait avoids both
+    /// a false "running" state and a permanent startup regression.
+    /// </summary>
+    private static async Task<bool> WaitForManagedTunAsync(CancellationToken token)
+    {
+        const int attempts = 80;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName))
+            {
+                return true;
+            }
+            await Task.Delay(100, token);
+        }
+        Logging.SaveLog($"{_tag}: managed TUN adapter did not appear within {attempts * 100} ms");
+        return false;
+    }
+
     private static string CandidatePath(string target)
         => Path.Combine(Path.GetDirectoryName(target)!, $"{Path.GetFileNameWithoutExtension(target)}.candidate-{Guid.NewGuid():N}{Path.GetExtension(target)}");
 
@@ -332,6 +461,7 @@ public class CoreManager
             try
             {
                 File.Copy(target, backup);
+                Utils.RestrictSensitiveFile(backup);
                 _backup = backup;
             }
             catch
@@ -345,6 +475,7 @@ public class CoreManager
         {
             _targetChanged |= ClearReadOnly(_target);
             File.Move(candidate, _target, overwrite: true);
+            Utils.RestrictSensitiveFile(_target);
             _targetChanged = true;
         }
 
@@ -361,6 +492,7 @@ public class CoreManager
                 ClearReadOnly(_target);
                 if (_backup is null) File.Delete(_target);
                 else File.Move(_backup, _target, overwrite: true);
+                Utils.RestrictSensitiveFile(_target);
                 Logging.SaveLog($"{_tag}: rolled back {Path.GetFileName(_target)} after failed startup");
             }
             catch (Exception ex)
@@ -579,6 +711,7 @@ public class CoreManager
     // stop deliberately does not invalidate the generation being loaded.
     private async Task StopPairAsync()
     {
+        StopTunWatchdog();
         var main = _processService;
         var pre = _processPreService;
         if (main is not null) main.Exited -= OnCoreExited;
@@ -647,10 +780,15 @@ public class CoreManager
             var stableFor = exitedAt - _startedAtUtc;
             var role = ReferenceEquals(process, _processPreService) ? "pre-core" : "main-core";
             var unstable = stableFor < TimeSpan.FromSeconds(5);
+            // The OS egress guard is a v2FlashL feature: it must not block the
+            // machine because an ordinary (non-managed) profile crashed.
+            var managedTunPair = IsManagedCoreRunning && _runningPairUsesTun;
             // Arm (for stable crashes only) before awaiting any UI notification.
             // TUN OFF updates the setting before it can enqueue CoreStop.
             if (!IsCurrentExit() || TunIsBeingDisabled()) return;
-            await V2FlashLHost.Current.OnCoreFailedAsync(unstable ? "unstable-start" : "unexpected-core-exit");
+            await V2FlashLHost.Current.OnCoreFailedAsync(unstable
+                ? "unstable-start"
+                : managedTunPair ? "unexpected-core-exit" : "unexpected-core-exit-non-managed");
             if (!IsCurrentExit() || TunIsBeingDisabled()) return;
             if (unstable)
             {

@@ -721,7 +721,7 @@
     <value>Включить мультиплексирование Mux</value>
   </data>
   <data name="TbSettingsN" xml:space="preserve">
-    <value>Настройки v2rayN</value>
+    <value>Настройки v2FlashL</value>
   </data>
   <data name="TbSettingsPass" xml:space="preserve">
     <value>Пароль авторизации</value>
@@ -1843,7 +1843,7 @@
     <value>Поставщик корневых сертификатов</value>
   </data>
   <data name="TbRootCertificateProviderTip" xml:space="preserve">
-    <value>Применяется только к загрузкам и сетевым запросам графического интерфейса v2rayN. Не влияет на проверку сертификатов ядром</value>
+    <value>Применяется только к загрузкам и сетевым запросам графического интерфейса v2FlashL. Не влияет на проверку сертификатов ядром</value>
   </data>
   <data name="TbProxyDialResolveStrategy" xml:space="preserve">
     <value>Стратегия разрешения DNS при подключении к прокси</value>

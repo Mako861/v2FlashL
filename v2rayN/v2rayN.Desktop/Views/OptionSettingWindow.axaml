@@ -1353,7 +1353,7 @@
                             Text="v2FlashL" />
                         <TextBlock
                             TextWrapping="Wrap"
-                            Text="v2FlashL работает только в режиме TUN. Устаревшая защита TUN из v2RayN не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
+                            Text="v2FlashL работает только в режиме TUN. Устаревшая защита TUN из оригинала не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
                             <CheckBox x:Name="chkV2FlashLKillSwitch" IsChecked="{Binding KillSwitchEnabled, Mode=TwoWay}" />

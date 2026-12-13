@@ -253,18 +253,14 @@ public partial class CheckUpdateViewModel : MyReactiveObject
 
     private async Task CheckUpdateN(bool preRelease)
     {
-        async Task _updateUI(bool success, string msg)
-        {
-            await UpdateView(_v2rayN, msg);
-            if (success)
-            {
-                await UpdateView(_v2rayN, ResUI.OperationSuccess);
-                UpdatedPlusPlus(_v2rayN, msg);
-            }
-        }
         using var downloadService = await DownloadService.CreateDownloadServiceWithCheck(EnableUpdateViaProxy);
-        await new UpdateService(downloadService, _config, _updateUI).CheckUpdateGuiN(preRelease)
-            .ContinueWith(t => UpdatedPlusPlus(_v2rayN, ""));
+        var updateService = new UpdateService(downloadService, _config, (_, message) => UpdateView(_v2rayN, message));
+        var filePath = await updateService.CheckUpdateGuiN(preRelease);
+        UpdatedPlusPlus(_v2rayN, filePath ?? "");
+        if (filePath is not null)
+        {
+            await UpdateView(_v2rayN, ResUI.MsgDownloadV2rayCoreSuccessfully);
+        }
     }
 
     private async Task CheckUpdateCore(CheckUpdateModel model, bool preRelease)
@@ -289,13 +285,15 @@ public partial class CheckUpdateViewModel : MyReactiveObject
 
     private async Task UpdateFinished()
     {
-        if (_lstUpdated.Count > 0 && _lstUpdated.Count(x => x.IsFinished == true) == _lstUpdated.Count)
+        // A GUI check without a verified ZIP should not stop/reload a running core by itself.
+        if (_lstUpdated.All(x => x.IsFinished == true)
+            && _lstUpdated.Any(x => x.CoreType != _v2rayN || !x.FileName.IsNullOrEmpty()))
         {
             await UpdateFinishedSub(false);
             await Task.Delay(2000);
             await UpgradeCore();
 
-            if (_lstUpdated.Any(x => x.CoreType == _v2rayN && x.IsFinished == true))
+            if (_lstUpdated.Any(x => x.CoreType == _v2rayN && !x.FileName.IsNullOrEmpty()))
             {
                 await Task.Delay(1000);
                 await UpgradeN();
@@ -341,25 +339,35 @@ public partial class CheckUpdateViewModel : MyReactiveObject
         }
     }
 
+    internal static ProcessStartInfo CreateGuiUpgradeStartInfo(string upgradeFileName, string filePath, string workingDirectory)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = upgradeFileName,
+            WorkingDirectory = workingDirectory,
+            // ArgumentList is only honoured without a shell; the raw path is
+            // passed as one argument and AmazTool decodes its legacy escapes.
+            UseShellExecute = false,
+        };
+        // AmazTool decodes its legacy argument once. Preserve literal percent escapes in real file names.
+        startInfo.ArgumentList.Add(filePath.Replace("%", "%25", StringComparison.Ordinal));
+        return startInfo;
+    }
+
     private async Task UpgradeN()
     {
+        var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
+        if (fileName.IsNullOrEmpty())
+        {
+            return;
+        }
+        var launched = false;
         try
         {
-            if (V2FlashLConstants.DisableGuiUpdate)
-            {
-                const string msg = "Автообновление отключено в тестовой сборке. Скачайте новый ZIP вручную и распакуйте в отдельную папку.";
-                await UpdateView(_v2rayN, msg);
-                NoticeManager.Instance.SendMessageAndEnqueue(msg);
-                return;
-            }
-            var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
-            if (fileName.IsNullOrEmpty())
-            {
-                return;
-            }
-            if (!File.Exists(fileName) || !IsZipFile(fileName))
+            if (!IsZipFile(fileName))
             {
                 const string corrupt = "Скачанный файл обновления повреждён или не является ZIP. Обновление не запущено.";
+                Logging.SaveLog(corrupt);
                 await UpdateView(_v2rayN, corrupt);
                 NoticeManager.Instance.SendMessageAndEnqueue(corrupt);
                 return;
@@ -372,15 +380,26 @@ public partial class CheckUpdateViewModel : MyReactiveObject
                 return;
             }
 
-            var id = ProcUtils.ProcessStart(upgradeFileName, fileName, Utils.StartupPath());
-            if (id > 0)
+            using var updater = Process.Start(CreateGuiUpgradeStartInfo(upgradeFileName, fileName, Utils.StartupPath()));
+            launched = updater is not null;
+            if (!launched)
             {
-                await AppManager.Instance.AppExitAsync(true);
+                throw new InvalidOperationException("Не удалось запустить AmazTool.");
             }
+            await AppManager.Instance.AppExitAsync(true);
         }
         catch (Exception ex)
         {
+            Logging.SaveLog(_tag, ex);
             await UpdateView(_v2rayN, ex.Message);
+        }
+        finally
+        {
+            if (!launched)
+            {
+                UpdateService.DeleteGuiUpdateFile(fileName);
+            }
+            // After launch, AmazTool still needs the file; guiTemps retains its existing scheduled cleanup.
         }
     }
 
@@ -388,7 +407,7 @@ public partial class CheckUpdateViewModel : MyReactiveObject
     {
         foreach (var item in _lstUpdated)
         {
-            if (item.FileName.IsNullOrEmpty() || item.IsGeoFile)
+            if (item.CoreType == _v2rayN || item.FileName.IsNullOrEmpty() || item.IsGeoFile)
             {
                 continue;
             }

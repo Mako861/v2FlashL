@@ -1314,6 +1314,7 @@ public class Utils
         if (!Directory.Exists(tempPath))
         {
             Directory.CreateDirectory(tempPath);
+            TryRestrictDirectoryToOwner(tempPath);
         }
 
         if (filename.IsNullOrEmpty())
@@ -1323,6 +1324,89 @@ public class Utils
         else
         {
             return Path.Combine(tempPath, filename);
+        }
+    }
+
+    /// <summary>
+    /// Mode for files that may contain subscription payloads, server
+    /// credentials, controller secrets or generated core configs.
+    /// </summary>
+    public const UnixFileMode SensitiveFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    /// <summary>
+    /// Writes a text file that must not be readable by other local users.
+    /// On Unix the file is created with mode 0600 (and its directory with
+    /// 0700) from the start, so there is no window with default permissions.
+    /// </summary>
+    public static async Task WriteSensitiveTextAsync(string fileName, string content)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+
+        var directory = Path.GetDirectoryName(fileName);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+            TryRestrictDirectoryToOwner(directory);
+        }
+
+        if (IsWindows())
+        {
+            await File.WriteAllTextAsync(fileName, content);
+            return;
+        }
+
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.Create,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = SensitiveFileMode,
+        };
+        await using (var stream = new FileStream(fileName, options))
+        await using (var writer = new StreamWriter(stream))
+        {
+            await writer.WriteAsync(content);
+        }
+        // FileMode.Create keeps the old mode of an existing file on Unix.
+        RestrictSensitiveFile(fileName);
+    }
+
+    /// <summary>
+    /// Applies 0600 to an existing sensitive file. No-op on Windows and on
+    /// missing paths; failures are logged, never thrown to the caller.
+    /// </summary>
+    public static void RestrictSensitiveFile(string? fileName)
+    {
+        if (IsWindows() || fileName.IsNullOrEmpty())
+        {
+            return;
+        }
+        try
+        {
+            if (File.Exists(fileName))
+            {
+                File.SetUnixFileMode(fileName, SensitiveFileMode);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog("RestrictSensitiveFile", ex);
+        }
+    }
+
+    private static void TryRestrictDirectoryToOwner(string directory)
+    {
+        if (IsWindows())
+        {
+            return;
+        }
+        try
+        {
+            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog("TryRestrictDirectoryToOwner", ex);
         }
     }
 
