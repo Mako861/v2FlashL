@@ -1,0 +1,32 @@
+<Window
+    x:Class="v2rayN.Desktop.Views.SubscriptionModeWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vms="clr-namespace:v2rayN.Desktop.ViewModels"
+    Title="Режим подписки"
+    Width="440"
+    Height="250"
+    CanResize="False"
+    WindowStartupLocation="CenterOwner"
+    x:DataType="vms:SubscriptionModeViewModel"
+    mc:Ignorable="d">
+    <DockPanel Margin="24">
+        <StackPanel
+            Margin="0,20,0,0"
+            HorizontalAlignment="Right"
+            DockPanel.Dock="Bottom"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button x:Name="btnOk" MinWidth="100" Content="OK" IsDefault="True" />
+            <Button x:Name="btnCancel" MinWidth="100" Content="Отмена" IsCancel="True" />
+        </StackPanel>
+        <StackPanel Spacing="12">
+            <TextBlock FontSize="18" FontWeight="SemiBold" Text="Выберите режим подписки" />
+            <TextBlock Text="Импортировать ссылки в стандартном формате v2RayN или как v2FlashL (TUN-only)." TextWrapping="Wrap" />
+            <RadioButton Content="v2RayN" GroupName="SubscriptionMode" IsChecked="{Binding IsV2RayN, Mode=TwoWay}" />
+            <RadioButton Content="v2FlashL" GroupName="SubscriptionMode" IsChecked="{Binding IsV2FlashL, Mode=TwoWay}" />
+        </StackPanel>
+    </DockPanel>
+</Window>

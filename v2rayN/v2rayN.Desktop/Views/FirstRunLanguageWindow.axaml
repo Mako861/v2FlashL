@@ -1,0 +1,41 @@
+<Window
+    x:Class="v2rayN.Desktop.Views.FirstRunLanguageWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dto="clr-namespace:ServiceLib.Models.Dto;assembly=ServiceLib"
+    Title="v2FlashL"
+    Width="460"
+    Height="240"
+    CanResize="False"
+    ShowInTaskbar="True"
+    WindowStartupLocation="CenterScreen">
+    <StackPanel Margin="24" Spacing="14">
+        <TextBlock
+            FontSize="20"
+            FontWeight="SemiBold"
+            Text="Choose interface language" />
+        <TextBlock
+            Opacity="0.8"
+            Text="Выберите язык интерфейса" />
+        <ComboBox
+            x:Name="cmbLanguages"
+            x:DataType="dto:LanguageOption"
+            Width="360"
+            HorizontalAlignment="Left"
+            DisplayMemberBinding="{Binding Display}" />
+        <TextBlock
+            FontSize="12"
+            Opacity="0.7"
+            Text="The language can be changed later in Settings." />
+        <TextBlock
+            x:Name="txtError"
+            Foreground="#D9534F"
+            TextWrapping="Wrap" />
+        <Button
+            x:Name="btnContinue"
+            MinWidth="140"
+            HorizontalAlignment="Right"
+            Content="Continue / Продолжить"
+            IsDefault="True" />
+    </StackPanel>
+</Window>

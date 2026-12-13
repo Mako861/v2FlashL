@@ -1,0 +1,204 @@
+<Window
+    x:Class="v2rayN.Desktop.Views.V2FlashLUserRulesWindow"
+    x:Name="root"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+    Title="v2FlashL — пользовательские правила"
+    Width="1120"
+    Height="740"
+    MinWidth="860"
+    MinHeight="520"
+    WindowStartupLocation="CenterOwner"
+    x:CompileBindings="False">
+    <Grid Margin="{StaticResource Margin8}" RowDefinitions="Auto,Auto,*,Auto">
+        <Grid Grid.Row="0" Margin="0,0,0,6" ColumnDefinitions="Auto,*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="btnAdd" Content="Добавить правило" />
+                <Button x:Name="btnDuplicate" Content="Дублировать" />
+                <Button x:Name="btnRaw" Content="Raw-редактор" />
+                <Button x:Name="btnExportRules" Content="Экспорт…" />
+                <Button x:Name="btnImportRules" Content="Импорт…" />
+                <Button x:Name="btnPreview" Content="Предпросмотр конфигурации" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12">
+                <TextBlock
+                    x:Name="txtCount"
+                    VerticalAlignment="Center"
+                    FontWeight="SemiBold" />
+                <TextBlock
+                    x:Name="txtErrors"
+                    VerticalAlignment="Center"
+                    Opacity="0.9" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" Margin="0,0,0,6" ColumnDefinitions="Auto,*">
+            <TextBlock
+                Grid.Column="0"
+                Margin="0,0,8,0"
+                VerticalAlignment="Center"
+                FontWeight="SemiBold"
+                Text="Поиск:" />
+            <TextBox
+                x:Name="txtSearch"
+                Grid.Column="1"
+                Height="34"
+                VerticalContentAlignment="Center"
+                Watermark="Поиск по типу, значению, политике, флагу" />
+        </Grid>
+
+        <TabControl x:Name="tabs" Grid.Row="2">
+            <TabItem Header="Правила">
+                <Grid RowDefinitions="*,Auto">
+                    <DataGrid
+                        x:Name="gridRules"
+                        Margin="0,4,0,0"
+                        AutoGenerateColumns="False"
+                        Background="Transparent"
+                        BorderThickness="1"
+                        CanUserAddRows="False"
+                        CanUserReorderColumns="False"
+                        CanUserSortColumns="False"
+                        GridLinesVisibility="All"
+                        HeadersVisibility="Column"
+                        SelectionMode="Single">
+                        <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="50" Header="Вкл">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox
+                                            Margin="{StaticResource Margin4}"
+                                            HorizontalAlignment="Center"
+                                            IsChecked="{Binding Enabled, Mode=TwoWay}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="190" Header="Тип">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox
+                                            Margin="2,0"
+                                            HorizontalAlignment="Stretch"
+                                            ItemsSource="{Binding RuleTypes, ElementName=root}"
+                                            SelectedItem="{Binding Type, Mode=TwoWay}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="*" Header="Значение">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBox
+                                            Margin="2,0"
+                                            VerticalAlignment="Center"
+                                            Text="{Binding Value, Mode=TwoWay}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="130" Header="Политика">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox
+                                            Margin="2,0"
+                                            HorizontalAlignment="Stretch"
+                                            ItemsSource="{Binding Policies, ElementName=root}"
+                                            SelectedItem="{Binding Policy, Mode=TwoWay}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="110" Header="Флаги">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBox
+                                            Margin="2,0"
+                                            VerticalAlignment="Center"
+                                            Text="{Binding Flags, Mode=TwoWay}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="220" Header="Проверка">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock
+                                            Margin="4,0"
+                                            VerticalAlignment="Center"
+                                            Text="{Binding Error}"
+                                            TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Width="100" Header="Действия">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="2">
+                                            <Button
+                                                Padding="4,2"
+                                                Click="MoveUpRow_Click"
+                                                Content="↑"
+                                                ToolTip.Tip="Выше" />
+                                            <Button
+                                                Padding="4,2"
+                                                Click="MoveDownRow_Click"
+                                                Content="↓"
+                                                ToolTip.Tip="Ниже" />
+                                            <Button
+                                                Padding="4,2"
+                                                Click="DeleteRow_Click"
+                                                Content="×"
+                                                ToolTip.Tip="Удалить" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock
+                        x:Name="txtHint"
+                        Grid.Row="1"
+                        Margin="0,6,0,0"
+                        Opacity="0.7"
+                        TextWrapping="Wrap"
+                        Text="Порядок правил = порядок в Mihomo (первое совпадение выигрывает). Выключенные правила сохраняются как «# off: …». Путь из проводника: PROCESS-PATH / PROCESS-PATH-WILDCARD; обратные слэши в REGEX экранируются автоматически." />
+                </Grid>
+            </TabItem>
+            <TabItem x:Name="tabRaw" Header="Raw">
+                <Grid Margin="{StaticResource Margin8}" RowDefinitions="Auto,*">
+                    <StackPanel Grid.Row="0" Margin="0,0,0,6" Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="btnApplyRaw" Content="Применить к таблице" />
+                        <Button x:Name="btnFormatRaw" Content="Форматировать" />
+                        <TextBlock
+                            x:Name="txtRawStatus"
+                            VerticalAlignment="Center"
+                            FontWeight="SemiBold" />
+                    </StackPanel>
+                    <ae:TextEditor
+                        x:Name="txtRawEditor"
+                        Grid.Row="1"
+                        HorizontalAlignment="Stretch"
+                        ShowLineNumbers="True"
+                        TextChanged="RawText_Changed"
+                        VerticalAlignment="Stretch"
+                        WordWrap="False" />
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+            <TextBlock
+                x:Name="txtError"
+                FontWeight="SemiBold"
+                TextWrapping="Wrap" />
+            <StackPanel
+                Margin="0,8,0,0"
+                HorizontalAlignment="Right"
+                Orientation="Horizontal"
+                Spacing="8">
+                <Button x:Name="btnCancel" MinWidth="110" Content="Отмена" />
+                <Button x:Name="btnSave" MinWidth="110" Content="Сохранить" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

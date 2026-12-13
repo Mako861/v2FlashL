@@ -1,0 +1,74 @@
+<Window
+    x:Class="v2rayN.Desktop.Views.HardKillSwitchIntroWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="v2FlashL — Hard Kill Switch"
+    Width="620"
+    Height="480"
+    MinWidth="560"
+    MinHeight="420"
+    CanResize="True"
+    WindowStartupLocation="CenterScreen"
+    x:CompileBindings="False">
+    <Grid Margin="{StaticResource Margin8}" RowDefinitions="Auto,*,Auto">
+        <TextBlock
+            Grid.Row="0"
+            FontSize="20"
+            FontWeight="SemiBold"
+            Text="Hard Kill Switch" />
+        <ScrollViewer Grid.Row="1" Margin="0,10,0,10" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,20,8" Spacing="10">
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="v2FlashL блокирует сетевой трафик на уровне операционной системы, если во время работы происходит сбой ядер или TUN. В обычном режиме блокировка не включается, чтобы не мешать рабочему туннелю; она срабатывает как fail-closed и не даёт трафику уйти напрямую в сеть." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="Разрешено: локальный обмен (loopback), интерфейс TUN, локальная сеть LAN (доступ к серверам в LAN и подключения других устройств к серверам на этом устройстве), DHCP. Всё остальное блокируется." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="Реализация: Windows — Windows Filtering Platform (динамическая сессия), Linux — nftables, macOS — pf. Требуются права администратора/root; на Windows динамическая сессия снимается автоматически при завершении процесса." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="Кнопка снятия — переключатель Kill Switch в статус-баре и трее, а также «Снять Kill Switch сейчас» в настройках. При закрытии программы блокировка снимается, и вы увидите уведомление, что трафик снова идёт через сеть пользователя." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Opacity="0.75"
+                    Text="Если блокировка не нужна, её можно включить позже в настройках. При проблемах с сетью снимите Kill Switch или перезапустите приложение." />
+                <TextBlock
+                    Margin="0,8,0,0"
+                    FontWeight="SemiBold"
+                    Text="Если Kill Switch «затупил» или пропала сеть" />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="1. Выключите переключатель Kill Switch в верхней панели или в трее — блокировка снимается." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="2. Если не помогло: Настройки → v2FlashL → «Снять Kill Switch сейчас»." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="3. Перезапустите v2FlashL: при выходе и при успешном старте блокировка снимается автоматически." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Text="4. Аварийно: Linux — sudo nft delete table inet v2flashl; macOS — sudo pfctl -a v2flashl -F rules; Windows — закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
+                <TextBlock
+                    TextWrapping="Wrap"
+                    Opacity="0.75"
+                    Text="Если сеть не вернулась даже после закрытия приложения, проверьте сторонний фаервол/антивирус и перезагрузите устройство." />
+                <Button x:Name="btnKillSwitchHelp" HorizontalAlignment="Left" Content="Открыть справку по Kill Switch" />
+                <CheckBox
+                    x:Name="chkEnableHard"
+                    Margin="0,8,0,0"
+                    IsChecked="True"
+                    Content="Включить Hard Kill Switch" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="2"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button x:Name="btnLater" MinWidth="140" Content="Настроить позже" />
+            <Button x:Name="btnContinue" MinWidth="140" Content="Продолжить" />
+        </StackPanel>
+    </Grid>
+</Window>

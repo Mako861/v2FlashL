@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="circle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5F3FA0"/>
+      <stop offset="1" stop-color="#341C5C"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE08A"/>
+      <stop offset="1" stop-color="#D6A01E"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#140A1E" flood-opacity="0.45"/>
+    </filter>
+    <filter id="textShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="2" dy="3" stdDeviation="1.5" flood-color="#1E0C28" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <circle cx="256" cy="256" r="240" fill="url(#circle)"/>
+  <ellipse cx="186" cy="161" rx="150" ry="130" fill="#FFFFFF" opacity="0.10"/>
+  <ellipse cx="256" cy="491" rx="205" ry="70" fill="#140A1E" opacity="0.22"/>
+  <polygon points="256.00,44.00 306.55,186.42 457.62,190.49 337.79,282.58 380.61,427.51 256.00,342.00 131.39,427.51 174.21,282.58 54.38,190.49 205.45,186.42" fill="url(#star)" filter="url(#shadow)"/>
+  <polygon points="256.00,44.00 306.55,186.42 457.62,190.49 337.79,282.58 380.61,427.51 256.00,342.00 131.39,427.51 174.21,282.58 54.38,190.49 205.45,186.42" fill="none" stroke="#FFF1BE" stroke-width="3" opacity="0.85" transform="translate(-3 -4)"/>
+  <polygon points="256.00,44.00 306.55,186.42 457.62,190.49 337.79,282.58 380.61,427.51 256.00,342.00 131.39,427.51 174.21,282.58 54.38,190.49 205.45,186.42" fill="none" stroke="#966209" stroke-width="4" opacity="0.75" transform="translate(3 4)"/>
+  <text x="256" y="290" font-family="DejaVu Sans Mono, monospace" font-size="112"
+        font-style="italic" font-weight="bold" fill="#281242" text-anchor="middle"
+        transform="skewX(-18)" transform-origin="256 256" filter="url(#textShadow)">v2</text>
+</svg>
