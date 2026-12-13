@@ -79,40 +79,105 @@
                     Header="{x:Static resx:ResUI.TbSortingHost}"
                     Tag="Host" />
                 <DataGridTemplateColumn
-                    Width="650"
+                    Width="320"
+                    Header="Правило"
+                    SortMemberPath="Rule"
+                    Tag="Rule">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Margin="{StaticResource MarginLr8}"
+                                VerticalAlignment="Center"
+                                Text="{Binding Rule}"
+                                ToolTip.Tip="{Binding Rule}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn
+                    Width="450"
                     Header="{x:Static resx:ResUI.TbSortingChain}"
-                    SortMemberPath="Chain"
+                    SortMemberPath="Chains"
                     Tag="Chain">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <TextBlock
                                 Margin="{StaticResource MarginLr8}"
                                 VerticalAlignment="Center"
-                                Text="{Binding Chain}"
-                                ToolTip.Tip="{Binding Chain}" />
+                                Text="{Binding Chains}"
+                                ToolTip.Tip="{Binding Chains}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn
+                    Width="150"
+                    Header="{x:Static resx:ResUI.TbSortingProcess}"
+                    SortMemberPath="Process"
+                    Tag="Process">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Margin="{StaticResource MarginLr8}"
+                                VerticalAlignment="Center"
+                                Text="{Binding Process}"
+                                ToolTip.Tip="{Binding ProcessPath}" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn
-                    Width="80"
-                    Binding="{Binding Network}"
-                    Header="{x:Static resx:ResUI.TbSortingNetwork}"
-                    Tag="Network" />
-                <DataGridTextColumn
-                    Width="160"
+                    Width="110"
                     Binding="{Binding Type}"
                     Header="{x:Static resx:ResUI.TbSortingType}"
                     Tag="Type" />
                 <DataGridTextColumn
-                    Width="100"
-                    Binding="{Binding ProcessPath}"
-                    Header="{x:Static resx:ResUI.TbSortingProcess}"
-                    Tag="ProcessPath" />
+                    Width="140"
+                    Binding="{Binding Source}"
+                    Header="Источник"
+                    Tag="Source" />
                 <DataGridTextColumn
-                    Width="100"
-                    Binding="{Binding Elapsed}"
+                    Width="170"
+                    Binding="{Binding Destination}"
+                    Header="Назначение"
+                    Tag="Destination" />
+                <DataGridTextColumn
+                    Width="70"
+                    Binding="{Binding DestinationPort}"
+                    Header="{x:Static resx:ResUI.TbPort}"
+                    Tag="Port" />
+                <DataGridTextColumn
+                    Width="90"
+                    Binding="{Binding DownloadTraffic}"
+                    Header="{x:Static resx:ResUI.TbSortingDownTraffic}"
+                    Tag="DownTraffic" />
+                <DataGridTextColumn
+                    Width="90"
+                    Binding="{Binding UploadTraffic}"
+                    Header="{x:Static resx:ResUI.TbSortingUpTraffic}"
+                    Tag="UpTraffic" />
+                <DataGridTextColumn
+                    Width="90"
+                    Binding="{Binding DownloadSpeed}"
+                    Header="{x:Static resx:ResUI.TbSortingDownSpeed}"
+                    Tag="DownSpeed" />
+                <DataGridTextColumn
+                    Width="90"
+                    Binding="{Binding UploadSpeed}"
+                    Header="{x:Static resx:ResUI.TbSortingUpSpeed}"
+                    Tag="UpSpeed" />
+                <DataGridTemplateColumn
+                    Width="120"
                     Header="{x:Static resx:ResUI.TbSortingTime}"
-                    Tag="Elapsed" />
+                    SortMemberPath="Time"
+                    Tag="Time">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock
+                                Margin="{StaticResource MarginLr8}"
+                                VerticalAlignment="Center"
+                                Text="{Binding ElapsedText}"
+                                ToolTip.Tip="{Binding Elapsed}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

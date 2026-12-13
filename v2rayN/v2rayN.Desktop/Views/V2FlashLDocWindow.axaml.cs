@@ -25,6 +25,9 @@ public partial class V2FlashLDocWindow : Window
         Title = title;
         txtTitle.Text = title;
         _markOnboardingShown = markOnboardingShown;
+        // This window is also the first-run intro: its action is "continue",
+        // while help pages keep the neutral "close" label.
+        btnClose.Content = markOnboardingShown ? "Продолжить" : "Закрыть";
         RenderBody(body);
     }
 
@@ -37,6 +40,26 @@ public partial class V2FlashLDocWindow : Window
             if (line.Length == 0)
             {
                 bodyPanel.Children.Add(new Border { Height = 6 });
+                continue;
+            }
+
+            if (line.StartsWith("! ", StringComparison.Ordinal))
+            {
+                bodyPanel.Children.Add(new Border
+                {
+                    Margin = new Avalonia.Thickness(0, 4, 0, 4),
+                    Padding = new Avalonia.Thickness(10, 8),
+                    CornerRadius = new Avalonia.CornerRadius(6),
+                    Background = new SolidColorBrush(Color.FromArgb(38, 255, 196, 0)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(170, 255, 196, 0)),
+                    BorderThickness = new Avalonia.Thickness(1),
+                    Child = new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        FontWeight = FontWeight.SemiBold,
+                        Text = line[2..],
+                    },
+                });
                 continue;
             }
 

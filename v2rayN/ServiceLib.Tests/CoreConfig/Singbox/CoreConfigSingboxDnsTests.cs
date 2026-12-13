@@ -45,7 +45,7 @@ public class CoreConfigSingboxDnsTests : CoreConfigSingboxServiceTestsBase
                         Enabled = true,
                         RuleType = ERuleType.Routing,
                         OutboundTag = Global.DirectTag,
-                        Ip = ["0.0.0.0/0"],
+                        Ip = ["0.0.0.0/0", "::/0"],
                         Port = "0-65535",
                         Network = "tcp,udp",
                     }

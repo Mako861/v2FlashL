@@ -134,6 +134,8 @@ public partial class StatusBarViewModel : MyReactiveObject
         BlSystemProxyVisible = false;
         BlIsNonWindows = Utils.IsNonWindows();
         _config.V2FlashLItem ??= new();
+        HealthText = "ℹ️ Проверка состояния клиента…";
+        HealthTooltip = "Проверяем состояние TUN, ядер и Kill Switch.";
         _config.SystemProxyItem.SysProxyType = ESysProxyType.ForcedClear;
         KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
         RefreshKillSwitchStatus();
@@ -191,19 +193,21 @@ public partial class StatusBarViewModel : MyReactiveObject
         ToggleKillSwitchCmd = ReactiveCommand.CreateFromTask(async () =>
         {
             var target = !KillSwitchOn;
-            if (!target)
-            {
-                // Turning the switch off must remove the OS block first, even if
-                // the setting save fails afterwards.
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
-            }
+            var disarm = target ? null : await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
             await V2FlashLHost.Current.SetKillSwitchAsync(target);
             KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
             RefreshKillSwitchStatus();
             RefreshHealth();
-            NoticeManager.Instance.SendMessageEx(KillSwitchOn
-                ? "Kill Switch активен. Пока v2FlashL запущен, трафик идёт только по правилам; при сбое — никуда."
-                : "Kill Switch снят. Трафик идёт через сеть пользователя.");
+            if (!target && disarm is { Success: false })
+            {
+                NoticeManager.Instance.SendMessageEx($"Не удалось снять Kill Switch: {disarm.Msg}. Сеть может оставаться заблокированной — проверьте статус и команды восстановления.");
+            }
+            else
+            {
+                NoticeManager.Instance.SendMessageEx(KillSwitchOn
+                    ? "Kill Switch активен. Пока v2FlashL запущен, трафик идёт только по правилам; при сбое — никуда."
+                    : "Kill Switch снят. Трафик идёт через сеть пользователя.");
+            }
         });
         ExportDiagnosticLogCmd = ReactiveCommand.CreateFromTask(ExportDiagnosticLog);
 
@@ -577,6 +581,7 @@ public partial class StatusBarViewModel : MyReactiveObject
                 if (Utils.IsWindows())
                 {
                     EnableTun = false;
+                    NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
                     await AppManager.Instance.RebootAsAdmin();
                     return;
                 }
@@ -639,6 +644,7 @@ public partial class StatusBarViewModel : MyReactiveObject
             {
                 if (Utils.IsWindows())
                 {
+                    NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
                     await AppManager.Instance.RebootAsAdmin();
                     return;
                 }
@@ -676,7 +682,9 @@ public partial class StatusBarViewModel : MyReactiveObject
             HealthTooltip = "Снимите Kill Switch переключателем/кнопкой в настройках";
         }
         else if (guardStatus != null && (guardStatus.Contains("error", StringComparison.OrdinalIgnoreCase)
-                     || guardStatus.Contains("disarm", StringComparison.OrdinalIgnoreCase)))
+                     || guardStatus.Contains("disarm", StringComparison.OrdinalIgnoreCase)
+                     || guardStatus.Contains("recovery", StringComparison.OrdinalIgnoreCase)
+                     || guardStatus.Contains("failed", StringComparison.OrdinalIgnoreCase)))
         {
             HealthText = "⚠️ Проблема в Kill Switch";
             HealthTooltip = "Проверьте настройки Kill Switch.";
@@ -691,10 +699,15 @@ public partial class StatusBarViewModel : MyReactiveObject
             HealthText = "⚠️ TUN включён, но VPN не запущен";
             HealthTooltip = "Выберите и запустите профиль или выключите TUN.";
         }
+        else if (CoreManager.Instance.IsManagedCoreRunning && !CoreManager.Instance.IsTunInterfacePresent)
+        {
+            HealthText = "⚠️ Ядра запущены, но TUN не поднялся";
+            HealthTooltip = "Mihomo работает, но сетевой адаптер TUN не найден. Проверьте права администратора, Wintun и порты; при необходимости перезапустите профиль.";
+        }
         else
         {
-            HealthText = "✅ Клиент работает правильно";
-            HealthTooltip = "Клиент работает.";
+            HealthText = "✅ VPN запущен";
+            HealthTooltip = "Ядра запущены. Чтобы убедиться, что трафик идёт через VPN, откройте «Соединения» и включите «Автообновление» — появление строк означает готовность.";
         }
     }
 
@@ -702,6 +715,8 @@ public partial class StatusBarViewModel : MyReactiveObject
     {
         var hardArmed = V2FlashLHost.Current.IsHardKillSwitchArmed;
         var hardConfigured = _config.V2FlashLItem?.KillSwitchHard == true;
+        // Settings can be changed from another window; keep the bar switch in sync.
+        KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
         KillSwitchText = KillSwitchOn
             ? (hardArmed ? "Kill Switch: ON (hard, блокирует)" : hardConfigured ? "Kill Switch: ON (hard)" : "Kill Switch: ON (soft)")
             : "Kill Switch: OFF";

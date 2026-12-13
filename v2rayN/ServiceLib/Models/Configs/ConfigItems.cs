@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Models.Configs;
 
 public class CoreBasicItem
@@ -214,6 +216,8 @@ public class V2FlashLItem
 {
     public string RoutingMode { get; set; } = "rule";
     public string UserRulesText { get; set; } = string.Empty;
+    public string GlobalRulesText { get; set; } = V2FlashLConstants.DefaultGlobalRulesText;
+    public bool GlobalRulesDefaultSeeded { get; set; }
     public bool DoubleClickDefaultApplied { get; set; }
     public bool ThemeDefaultApplied { get; set; }
     public bool KillSwitchEnabled { get; set; } = true;

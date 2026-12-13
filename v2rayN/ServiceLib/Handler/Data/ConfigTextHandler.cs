@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.Handler.Data;
 
 public static class ConfigTextHandler
@@ -114,6 +116,15 @@ public static class ConfigTextHandler
             EnableLegacyProtect = false,
         };
         config.V2FlashLItem ??= new();
+        if (!config.V2FlashLItem.GlobalRulesDefaultSeeded)
+        {
+            // Seed the built-in Russian bypass once; a user-cleared set stays empty.
+            config.V2FlashLItem.GlobalRulesDefaultSeeded = true;
+            if (config.V2FlashLItem.GlobalRulesText.IsNullOrEmpty())
+            {
+                config.V2FlashLItem.GlobalRulesText = V2FlashLConstants.DefaultGlobalRulesText;
+            }
+        }
         config.GuiItem ??= new();
         if (!Global.RootCertProviders.Contains(config.GuiItem.RootCertProvider))
         {

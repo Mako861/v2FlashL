@@ -31,8 +31,10 @@ public static class RoutingRuleUtils
             return false;
         }
 
-        var isWildcardIp = rule.Ip is not { Count: > 0 }
-            || rule.Ip.All(it => it is not null && _wildcardIps.Contains(it.Trim()));
+        // Each /0 covers only its own address family.
+        var ips = rule.Ip;
+        var isWildcardIp = ips is not { Count: > 0 }
+            || _wildcardIps.All(wildcard => ips.Any(ip => ip?.Trim() == wildcard));
         var isWildcardPort = rule.Port.IsNullOrEmpty() || _wildcardPorts.Contains(rule.Port.Trim());
         var isWildcardNetwork = rule.Network.IsNullOrEmpty() || _wildcardNetworks.Contains(rule.Network.Trim());
 

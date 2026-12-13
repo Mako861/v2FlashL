@@ -56,6 +56,7 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
     [Reactive] public partial string HostFilter { get; set; }
 
     private List<ConnectionItem>? _lastConnections;
+    private readonly Dictionary<string, (ulong Upload, ulong Download, DateTime At)> _speedSamples = [];
 
     [Reactive] public partial bool AutoRefresh { get; set; }
 
@@ -78,55 +79,135 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
     {
         var dtNow = DateTime.Now;
         var lstModel = new List<ClashConnectionModel>();
+        var seen = new HashSet<string>();
         foreach (var item in connections ?? [])
         {
             if (item.metadata == null)
             {
                 continue;
             }
-            var dest = item.metadata.host.IsNullOrEmpty() ? item.metadata.destinationIP : item.metadata.host;
+            var meta = item.metadata;
+            var dest = meta.host.IsNullOrEmpty() ? meta.destinationIP : meta.host;
             var hostSb = new StringBuilder();
             hostSb.Append(dest);
-            hostSb.Append($":{item.metadata.destinationPort}");
-            if (!string.IsNullOrEmpty(item.metadata.sniffHost) &&
-                dest?.Equals(item.metadata.sniffHost, StringComparison.OrdinalIgnoreCase) == false)
+            hostSb.Append($":{meta.destinationPort}");
+            if (!string.IsNullOrEmpty(meta.sniffHost) &&
+                dest?.Equals(meta.sniffHost, StringComparison.OrdinalIgnoreCase) == false)
             {
-                hostSb.Append($" ({item.metadata.sniffHost})");
+                hostSb.Append($" ({meta.sniffHost})");
             }
             var host = hostSb.ToString();
+
             // Mihomo returns the rule type in `rule` and the matched value in
             // `rulePayload`; show both so ProcessPathWildcard/GeoIP/IPCIDR are
             // not truncated to a bare matcher name.
-            var ruleText = string.IsNullOrWhiteSpace(item.rulePayload)
+            var rule = string.IsNullOrWhiteSpace(item.rulePayload)
                 ? item.rule
-                : $"{item.rule},{item.rulePayload}";
-            var chain = $"{ruleText} , {string.Join("->", item.chains ?? [])}";
-            var processPath = item.metadata.processPath ?? string.Empty;
-            if (HostFilter.IsNotEmpty()
-                && !host.Contains(HostFilter, StringComparison.OrdinalIgnoreCase)
-                && !chain.Contains(HostFilter, StringComparison.OrdinalIgnoreCase)
-                && !processPath.Contains(HostFilter, StringComparison.OrdinalIgnoreCase))
+                : $"{item.rule}({item.rulePayload})";
+            var chains = string.Join(" / ", item.chains ?? []);
+            var process = string.IsNullOrWhiteSpace(meta.process)
+                ? Path.GetFileName(meta.processPath ?? string.Empty)
+                : meta.process;
+            var processPath = meta.processPath ?? string.Empty;
+            var sourcePort = meta.sourcePort.IsNullOrEmpty() ? "0" : meta.sourcePort;
+            var source = $"{meta.sourceIP}:{sourcePort}";
+            var destination = meta.destinationIP ?? string.Empty;
+            var elapsed = dtNow - item.start;
+            if (elapsed.TotalMilliseconds < 0)
+            {
+                elapsed = TimeSpan.FromMilliseconds(1);
+            }
+            var search = string.Join(' ', host, rule, chains, process, processPath, source, destination, meta.type, meta.network);
+            if (HostFilter.IsNotEmpty() && !search.Contains(HostFilter, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
+            var (uploadSpeed, downloadSpeed) = ComputeSpeeds(item.id, item.upload, item.download, dtNow);
             var model = new ClashConnectionModel
             {
                 Id = item.id,
-                Network = item.metadata.network,
-                Type = item.metadata.type,
+                Network = meta.network,
+                Type = BuildConnectionType(meta.type, meta.network),
                 Host = host,
-                Time = (dtNow - item.start).TotalSeconds < 0 ? 1 : (dtNow - item.start).TotalSeconds,
-                Elapsed = (dtNow - item.start).ToString(@"hh\:mm\:ss"),
-                Chain = chain,
-                ProcessPath = item.metadata.processPath,
+                Upload = item.upload,
+                Download = item.download,
+                UploadTraffic = FormatBytes(item.upload),
+                DownloadTraffic = FormatBytes(item.download),
+                UploadSpeed = uploadSpeed,
+                DownloadSpeed = downloadSpeed,
+                Time = elapsed.TotalSeconds,
+                Elapsed = elapsed.ToString(@"hh\:mm\:ss"),
+                ElapsedText = FormatElapsed(elapsed),
+                Rule = rule,
+                Chains = chains,
+                Process = process,
+                ProcessPath = processPath,
+                Source = source,
+                Destination = destination,
+                DestinationPort = meta.destinationPort,
             };
-
+            seen.Add(item.id ?? string.Empty);
             lstModel.Add(model);
+        }
+
+        // Drop speed samples for closed connections.
+        foreach (var stale in _speedSamples.Keys.Where(k => !seen.Contains(k)).ToList())
+        {
+            _speedSamples.Remove(stale);
         }
 
         ConnectionItems.ReplaceRange(lstModel);
         await Task.CompletedTask;
+    }
+
+    private static string BuildConnectionType(string? type, string? network)
+    {
+        if (type.IsNullOrEmpty()) return network ?? string.Empty;
+        if (network.IsNullOrEmpty()) return type;
+        return $"{type}({network})";
+    }
+
+    private static string FormatElapsed(TimeSpan elapsed)
+    {
+        if (elapsed.TotalSeconds < 5) return "только что";
+        if (elapsed.TotalMinutes < 1) return $"{(int)elapsed.TotalSeconds} с назад";
+        if (elapsed.TotalHours < 1) return $"{(int)elapsed.TotalMinutes} мин назад";
+        if (elapsed.TotalDays < 1) return $"{(int)elapsed.TotalHours} ч назад";
+        return $"{(int)elapsed.TotalDays} дн назад";
+    }
+
+    /// <summary>Mihomo does not expose per-connection speed; derive it from the delta between refreshes.</summary>
+    private (string Upload, string Download) ComputeSpeeds(string? id, ulong upload, ulong download, DateTime now)
+    {
+        var key = id ?? string.Empty;
+        var hasPrevious = _speedSamples.TryGetValue(key, out var previous);
+        _speedSamples[key] = (upload, download, now);
+        if (!hasPrevious)
+        {
+            return ("0 B/s", "0 B/s");
+        }
+        var seconds = (now - previous.At).TotalSeconds;
+        if (seconds < 0.1)
+        {
+            return ("0 B/s", "0 B/s");
+        }
+        var upBytes = upload >= previous.Upload ? upload - previous.Upload : 0;
+        var downBytes = download >= previous.Download ? download - previous.Download : 0;
+        return ($"{FormatBytes((ulong)(upBytes / seconds))}/s", $"{FormatBytes((ulong)(downBytes / seconds))}/s");
+    }
+
+    private static string FormatBytes(ulong bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+        return unit == 0 ? $"{value:0} {units[unit]}" : $"{value:0.##} {units[unit]}";
     }
 
     public async Task ClashConnectionClose(bool all)

@@ -326,6 +326,21 @@ public partial class CheckUpdateViewModel : MyReactiveObject
         }
     }
 
+    private static bool IsZipFile(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> signature = stackalloc byte[4];
+            return stream.Read(signature) == 4 && signature[0] == 'P' && signature[1] == 'K'
+                && signature[2] is 3 or 5 or 7 && signature[3] is 4 or 6 or 8;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async Task UpgradeN()
     {
         try
@@ -340,6 +355,13 @@ public partial class CheckUpdateViewModel : MyReactiveObject
             var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
             if (fileName.IsNullOrEmpty())
             {
+                return;
+            }
+            if (!File.Exists(fileName) || !IsZipFile(fileName))
+            {
+                const string corrupt = "Скачанный файл обновления повреждён или не является ZIP. Обновление не запущено.";
+                await UpdateView(_v2rayN, corrupt);
+                NoticeManager.Instance.SendMessageAndEnqueue(corrupt);
                 return;
             }
             if (!Utils.UpgradeAppExists(out var upgradeFileName))

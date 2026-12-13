@@ -92,13 +92,6 @@
                 <Border Margin="1" />
                 <TextBlock x:Name="txtRunningInfoDisplay" />
             </StackPanel>
-            <TextBlock
-                x:Name="txtHealth"
-                Margin="{StaticResource MarginLr8}"
-                VerticalAlignment="Center"
-                DockPanel.Dock="Left"
-                Text="{Binding HealthText}"
-                ToolTip.Tip="{Binding HealthTooltip}" />
         </DockPanel>
     </Grid>
 </UserControl>

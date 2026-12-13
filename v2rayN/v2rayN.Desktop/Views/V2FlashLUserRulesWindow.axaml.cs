@@ -12,6 +12,7 @@ using ServiceLib;
 using ServiceLib.Manager;
 using ServiceLib.V2FlashL;
 using V2FlashL.Core;
+using V2FlashL.Integration;
 
 namespace v2rayN.Desktop.Views;
 
@@ -19,6 +20,7 @@ public partial class V2FlashLUserRulesWindow : Window
 {
     private readonly List<UserRuleEntry> _entries = [];
     private readonly ObservableCollection<RuleRow> _rows = [];
+    private readonly bool _globalRules;
     private bool _saving;
     private bool _syncing;
     private int _lastTabIndex;
@@ -30,11 +32,23 @@ public partial class V2FlashLUserRulesWindow : Window
 
     public IReadOnlyList<string> Policies { get; } = ["DIRECT", "PROXY", "REJECT"];
 
-    public V2FlashLUserRulesWindow()
+    // Avalonia's compiled XAML requires a public parameterless constructor.
+    public V2FlashLUserRulesWindow() : this(globalRules: false)
     {
+    }
+
+    public V2FlashLUserRulesWindow(bool globalRules = false)
+    {
+        _globalRules = globalRules;
         InitializeComponent();
+        if (_globalRules)
+        {
+            Title = "Правила перед Global";
+            tabRules.Header = Title;
+        }
         gridRules.ItemsSource = _rows;
-        LoadFromText(ConfigTextHandler.Config.V2FlashLItem?.UserRulesText ?? string.Empty);
+        var settings = ConfigTextHandler.Config.V2FlashLItem;
+        LoadFromText((_globalRules ? settings?.GlobalRulesText : settings?.UserRulesText) ?? string.Empty);
         SetRawText(SerializeDocument());
 
         btnAdd.Click += (_, _) => AddNewRule();
@@ -344,13 +358,17 @@ public partial class V2FlashLUserRulesWindow : Window
         {
             RefreshRowErrors();
             var text = tabs.SelectedIndex == 0 ? SerializeDocument() : GetRawText();
-            var yaml = V2FlashLHost.Current.BuildPreviewMihomoConfig(text);
+            var host = V2FlashLHost.Current;
+            var yaml = _globalRules
+                ? (host as V2FlashLHostImpl)?.BuildPreviewMihomoConfig(userRulesText: null, globalRulesText: text)
+                : host.BuildPreviewMihomoConfig(text);
             if (yaml is null)
             {
                 NoticeManager.Instance.SendMessageEx("Активный v2FlashL-профиль ещё не запущен. Активируйте профиль, нажмите Reload и повторите.");
                 return;
             }
-            var preview = new V2FlashLConfigPreviewWindow("Текущий работающий план + правила редактора", yaml);
+            var previewTitle = _globalRules ? "Текущий работающий план + правила перед Global" : "Текущий работающий план + правила редактора";
+            var preview = new V2FlashLConfigPreviewWindow(previewTitle, yaml);
             await preview.ShowDialog(this);
         }
         catch (Exception ex)
@@ -385,7 +403,14 @@ public partial class V2FlashLUserRulesWindow : Window
 
             var config = ConfigTextHandler.Config;
             config.V2FlashLItem ??= new();
-            config.V2FlashLItem.UserRulesText = text;
+            if (_globalRules)
+            {
+                config.V2FlashLItem.GlobalRulesText = text;
+            }
+            else
+            {
+                config.V2FlashLItem.UserRulesText = text;
+            }
             if (await ConfigTextHandler.SaveConfig() != 0)
             {
                 txtError.Text = "Не удалось сохранить правила. Попробуйте ещё раз.";

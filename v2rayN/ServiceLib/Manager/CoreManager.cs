@@ -1,3 +1,5 @@
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("V2FlashL.Tests")]
+
 namespace ServiceLib.Manager;
 
 /// <summary>
@@ -21,8 +23,10 @@ public class CoreManager
     private CancellationTokenSource? _pendingLoad;
     private bool _shuttingDown;
     private DateTime _startedAtUtc;
+    private bool _runningPairUsesTun;
     private Func<bool, string, Task>? _updateFunc;
     private const string _tag = "CoreHandler";
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _validatedConfigs = new();
 
     public async Task Init(Config config, Func<bool, string, Task> updateFunc)
     {
@@ -68,6 +72,10 @@ public class CoreManager
 
     public bool IsManagedCoreRunning { get; private set; }
 
+    /// <summary>True only when a managed pair is running and its TUN adapter is actually up.</summary>
+    public bool IsTunInterfacePresent
+        => _runningPairUsesTun && ServiceLib.Common.TunInterfaceProbe.IsUp(ServiceLib.V2FlashL.V2FlashLConstants.TunDeviceName);
+
     /// <summary>Invalidates queued and in-flight loads without stopping the current pair.</summary>
     public void CancelPendingLoad()
     {
@@ -110,24 +118,16 @@ public class CoreManager
         var token = load.Token;
         var managed = mainContext?.Node.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
         var usesTun = mainContext?.IsTunEnabled == true || preContext?.IsTunEnabled == true;
+        var startupWatch = System.Diagnostics.Stopwatch.StartNew();
         var stoppedOldPair = false;
         var started = false;
         string? candidateMain = null;
         string? candidatePre = null;
+        ConfigRollback? mainRollback = null;
+        ConfigRollback? preRollback = null;
         try
         {
             CheckLoad();
-            // A reload is a user action: clear any block left by a previous failure.
-            try
-            {
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
-            }
-            catch (Exception ex)
-            {
-                Logging.SaveLog(_tag, ex);
-            }
-            CheckLoad();
-
             if (mainContext == null)
             {
                 await UpdateFunc(true, "Не удалось построить конфигурацию. Проверьте активный профиль и настройки TUN.");
@@ -135,6 +135,7 @@ public class CoreManager
             }
 
             var node = mainContext.Node;
+            var mainCoreType = mainContext.RunCoreType;
             var preCoreType = preContext?.RunCoreType;
             if (managed && (!V2FlashLHost.Current.IsEnabled || !V2FlashLHost.Current.CanStartTun ||
                             preContext is not { IsTunEnabled: true, RunCoreType: ECoreType.mihomo }))
@@ -154,12 +155,6 @@ public class CoreManager
                 await UpdateFunc(true, result.Msg ?? ResUI.FailedGenDefaultConfiguration);
                 return false;
             }
-            if (mainContext.RunCoreType == ECoreType.Xray && !await ValidateConfigAsync(ECoreType.Xray, candidateMain, token))
-            {
-                await UpdateFunc(true, "Конфигурация Xray не прошла проверку. Проверьте профиль и настройки Xray (работающее подключение не остановлено).");
-                return false;
-            }
-
             var preFile = Utils.GetBinConfigPath(Global.CorePreConfigFileName);
             if (preContext is not null)
             {
@@ -171,19 +166,46 @@ public class CoreManager
                     await UpdateFunc(true, preResult.Msg ?? ResUI.FailedGenDefaultConfiguration);
                     return false;
                 }
-                if (preCoreType == ECoreType.mihomo && !await ValidateConfigAsync(ECoreType.mihomo, candidatePre, token))
-                {
-                    await UpdateFunc(true, "Конфигурация Mihomo не прошла проверку. Проверьте пользовательские правила и обновите подписку (работающее подключение не остановлено).");
-                    return false;
-                }
             }
+            var generatedMs = startupWatch.ElapsedMilliseconds;
 
+            // Require both launch binaries, even for cores without a syntax test.
+            // Xray and Mihomo syntax tests can run in parallel and use the cache.
+            var validateMain = ValidateConfigAsync(mainCoreType, candidateMain, CoreInfoManager.Instance.GetCoreInfo(mainCoreType), token);
+            var validatePre = preCoreType is { } type
+                ? ValidateConfigAsync(type, candidatePre!, CoreInfoManager.Instance.GetCoreInfo(type), token)
+                : Task.FromResult<(bool Success, string? Message)>((true, null));
+            var validations = await Task.WhenAll(validateMain, validatePre);
+            CheckLoad();
+            foreach (var validation in validations)
+            {
+                if (validation.Success) continue;
+                await UpdateFunc(true, validation.Message ?? ResUI.FailedGenDefaultConfiguration);
+                return false;
+            }
+            Logging.SaveLog($"{_tag}: startup generate {generatedMs} ms, validate {startupWatch.ElapsedMilliseconds - generatedMs} ms");
+
+            // Snapshot every file we will replace. A backup failure must not
+            // disarm protection or stop the old working pair either.
+            mainRollback = new ConfigRollback(mainFile);
+            if (candidatePre is not null) preRollback = new ConfigRollback(preFile);
+            CheckLoad();
+
+            // A validated reload may now remove a block left by a previous crash.
+            try
+            {
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog(_tag, ex);
+            }
             CheckLoad();
             stoppedOldPair = true;
             await StopPairAsync();
             CheckLoad();
-            InstallCandidate(candidateMain, mainFile);
-            if (candidatePre is not null) InstallCandidate(candidatePre, preFile);
+            mainRollback.InstallCandidate(candidateMain);
+            if (candidatePre is not null) preRollback!.InstallCandidate(candidatePre);
 
             await UpdateFunc(false, node.GetSummary());
             await UpdateFunc(false, Utils.GetRuntimeInfo());
@@ -216,11 +238,13 @@ public class CoreManager
 
             await V2FlashLHost.Current.OnCoreStartedAsync(managed ? preContext : null);
             await UpdateFunc(true, node.GetSummary());
+            Logging.SaveLog($"{_tag}: startup total {startupWatch.ElapsedMilliseconds} ms");
             lock (_requestGate)
             {
                 CheckLoad();
-                AppManager.Instance.RunningCoreType = preCoreType ?? mainContext.RunCoreType;
+                AppManager.Instance.RunningCoreType = preCoreType ?? mainCoreType;
                 IsManagedCoreRunning = managed;
+                _runningPairUsesTun = usesTun;
                 _startedAtUtc = DateTime.UtcNow;
                 SubscribeExits();
                 started = true;
@@ -258,8 +282,11 @@ public class CoreManager
             }
             finally
             {
-                DeleteCandidate(candidateMain);
-                DeleteCandidate(candidatePre);
+                // Keep a backup only if restoring it failed, for manual recovery.
+                preRollback?.Finish(started);
+                mainRollback?.Finish(started);
+                DeleteTemporaryConfig(candidateMain, "candidate");
+                DeleteTemporaryConfig(candidatePre, "candidate");
                 lock (_requestGate)
                 {
                     if (ReferenceEquals(_pendingLoad, load)) _pendingLoad = null;
@@ -282,37 +309,140 @@ public class CoreManager
     private static string CandidatePath(string target)
         => Path.Combine(Path.GetDirectoryName(target)!, $"{Path.GetFileNameWithoutExtension(target)}.candidate-{Guid.NewGuid():N}{Path.GetExtension(target)}");
 
-    private static void InstallCandidate(string candidate, string target)
+    internal sealed class ConfigRollback
     {
-        if (File.Exists(target)) File.SetAttributes(target, FileAttributes.Normal);
-        File.Move(candidate, target, overwrite: true);
+        private readonly string _target;
+        private readonly string? _backup;
+        private bool _targetChanged;
+
+        internal ConfigRollback(string target)
+        {
+            _target = target;
+            try
+            {
+                // Unlike File.Exists, this does not treat an access error as a missing file.
+                File.GetAttributes(target);
+            }
+            catch (FileNotFoundException)
+            {
+                return;
+            }
+
+            var backup = $"{target}.{Guid.NewGuid():N}.v2fl-rollback";
+            try
+            {
+                File.Copy(target, backup);
+                _backup = backup;
+            }
+            catch
+            {
+                DeleteTemporaryConfig(backup, "rollback");
+                throw;
+            }
+        }
+
+        internal void InstallCandidate(string candidate)
+        {
+            _targetChanged |= ClearReadOnly(_target);
+            File.Move(candidate, _target, overwrite: true);
+            _targetChanged = true;
+        }
+
+        internal void Finish(bool started)
+        {
+            if (started || !_targetChanged)
+            {
+                DeleteTemporaryConfig(_backup, "rollback");
+                return;
+            }
+
+            try
+            {
+                ClearReadOnly(_target);
+                if (_backup is null) File.Delete(_target);
+                else File.Move(_backup, _target, overwrite: true);
+                Logging.SaveLog($"{_tag}: rolled back {Path.GetFileName(_target)} after failed startup");
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog($"{_tag}: could not roll back {Path.GetFileName(_target)}: {ex.GetType().Name}; backup: {_backup ?? "none"}");
+            }
+        }
     }
 
-    private static void DeleteCandidate(string? candidate)
+    private static bool ClearReadOnly(string path)
     {
-        if (candidate is null) return;
+        if (!File.Exists(path)) return false;
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) == 0) return false;
+        var writableAttributes = attributes & ~FileAttributes.ReadOnly;
+        File.SetAttributes(path, writableAttributes == 0 ? FileAttributes.Normal : writableAttributes);
+        return true;
+    }
+
+    private static void DeleteTemporaryConfig(string? path, string kind)
+    {
+        if (path is null) return;
         try
         {
-            if (File.Exists(candidate)) File.SetAttributes(candidate, FileAttributes.Normal);
-            File.Delete(candidate);
+            ClearReadOnly(path);
+            File.Delete(path);
         }
         catch (Exception ex)
         {
-            Logging.SaveLog($"{_tag}: could not remove candidate config: {ex.GetType().Name}");
+            Logging.SaveLog($"{_tag}: could not remove {kind} config: {ex.GetType().Name}");
         }
     }
 
-    private static async Task<bool> ValidateConfigAsync(ECoreType coreType, string configFile, CancellationToken token)
+    private static string BuildValidationKey(ECoreType coreType, string configFile, string exe)
     {
         try
         {
-            var info = CoreInfoManager.Instance.GetCoreInfo(coreType);
-            var exe = info is null ? null : CoreInfoManager.Instance.GetCoreExecFile(info, out _);
-            if (string.IsNullOrEmpty(exe))
+            var configHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(configFile)));
+            var exeInfo = new FileInfo(exe);
+            // Validation may load external geo assets; invalidate the cache when
+            // they change even if the config and the core binary did not.
+            var assetFingerprint = string.Concat(
+                new[] { "geoip.dat", "geosite.dat", "geoip.db", "geosite.db" }
+                    .Select(name =>
+                    {
+                        try
+                        {
+                            var path = Utils.GetBinPath(name);
+                            if (!File.Exists(path)) return string.Empty;
+                            var info = new FileInfo(path);
+                            return $"{info.Length}:{info.LastWriteTimeUtc.Ticks};";
+                        }
+                        catch
+                        {
+                            return string.Empty;
+                        }
+                    }));
+            return $"{coreType}|{configHash}|{exeInfo.Length}|{exeInfo.LastWriteTimeUtc.Ticks}|{assetFingerprint}";
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    internal static async Task<(bool Success, string? Message)> ValidateConfigAsync(
+        ECoreType coreType, string configFile, CoreInfo? info, CancellationToken token)
+    {
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var exe = info?.CoreExes is { Count: > 0 } ? CoreInfoManager.Instance.GetCoreExecFile(info, out _) : null;
+            if (!File.Exists(exe))
             {
-                Logging.SaveLog($"{_tag}: {coreType} binary not found, config validation skipped");
-                return true;
+                Logging.SaveLog($"{_tag}: {coreType} binary not found; reload rejected");
+                return (false, $"Не найден исполняемый файл {coreType}. Установите ядро и повторите загрузку (работающее подключение не остановлено).");
             }
+            if (!File.Exists(configFile))
+            {
+                return (false, $"Файл конфигурации {coreType} не был создан (работающее подключение не остановлено).");
+            }
+            if (coreType is not (ECoreType.Xray or ECoreType.mihomo)) return (true, null);
 
             var startInfo = new ProcessStartInfo
             {
@@ -323,6 +453,12 @@ public class CoreManager
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+            var cacheKey = BuildValidationKey(coreType, configFile, exe);
+            if (cacheKey.Length > 0 && _validatedConfigs.ContainsKey(cacheKey))
+            {
+                return (true, null);
+            }
+
             var args = coreType == ECoreType.mihomo
                 ? new[] { "-t", "-f", configFile, "-d", Utils.GetBinPath("") }
                 : new[] { "run", "-test", "-c", configFile };
@@ -342,7 +478,15 @@ public class CoreManager
                 // Cancellation must not wait on a pipe read until the child exits.
                 await process.WaitForExitAsync(timeout.Token);
                 await output.WaitAsync(timeout.Token);
-                if (process.ExitCode == 0) return true;
+                if (process.ExitCode == 0)
+                {
+                    if (cacheKey.Length > 0)
+                    {
+                        if (_validatedConfigs.Count > 64) _validatedConfigs.Clear();
+                        _validatedConfigs.TryAdd(cacheKey, 0);
+                    }
+                    return (true, null);
+                }
                 Logging.SaveLog($"{_tag}: {coreType} config validation failed (exit {process.ExitCode}); output suppressed");
             }
             catch (OperationCanceledException)
@@ -364,7 +508,10 @@ public class CoreManager
         {
             Logging.SaveLog($"{_tag}: {coreType} config validation failed: {ex.GetType().Name}");
         }
-        return false;
+        var guidance = coreType == ECoreType.mihomo
+            ? "Проверьте пользовательские правила и обновите подписку"
+            : "Проверьте профиль и настройки ядра";
+        return (false, $"Конфигурация {coreType} не прошла проверку. {guidance} (работающее подключение не остановлено).");
     }
 
     public async Task<ProcessService?> LoadCoreConfigSpeedtest(List<ServerTestItem> selecteds)
@@ -454,6 +601,7 @@ public class CoreManager
         await StopProcessAsync(main);
         await StopProcessAsync(pre);
         IsManagedCoreRunning = false;
+        _runningPairUsesTun = false;
         AppManager.Instance.RunningCoreType = default;
         await V2FlashLHost.Current.OnCoreStoppedAsync();
     }
@@ -485,8 +633,9 @@ public class CoreManager
     private async Task HandleUnexpectedExitAsync(ProcessService process, long generation)
     {
         var exitedAt = DateTime.UtcNow;
-        // Give an explicit stop/reload a chance to invalidate this exit.
-        await Task.Delay(1000);
+        // Bound the debounce for a concurrent stop/reload; the direct route
+        // can return as soon as the TUN core dies.
+        await Task.Delay(100);
         if (Volatile.Read(ref _shuttingDown) || !IsCurrentGeneration(generation)) return;
 
         await _lifecycleGate.WaitAsync();
@@ -498,6 +647,11 @@ public class CoreManager
             var stableFor = exitedAt - _startedAtUtc;
             var role = ReferenceEquals(process, _processPreService) ? "pre-core" : "main-core";
             var unstable = stableFor < TimeSpan.FromSeconds(5);
+            // Arm (for stable crashes only) before awaiting any UI notification.
+            // TUN OFF updates the setting before it can enqueue CoreStop.
+            if (!IsCurrentExit() || TunIsBeingDisabled()) return;
+            await V2FlashLHost.Current.OnCoreFailedAsync(unstable ? "unstable-start" : "unexpected-core-exit");
+            if (!IsCurrentExit() || TunIsBeingDisabled()) return;
             if (unstable)
             {
                 Logging.SaveLog($"{_tag}: {role} exited {stableFor.TotalSeconds:F1}s after start; unstable start");
@@ -508,7 +662,6 @@ public class CoreManager
                 Logging.SaveLog($"{_tag}: unexpected {role} exit after {stableFor.TotalSeconds:F0}s; stopping both cores (fail-closed).");
                 await UpdateFunc(true, "Ядро v2FlashL остановилось неожиданно. Соединение остановлено (fail-closed).");
             }
-            if (IsCurrentExit()) await V2FlashLHost.Current.OnCoreFailedAsync(unstable ? "unstable-start" : "unexpected-core-exit");
         }
         catch (Exception ex)
         {
@@ -532,6 +685,7 @@ public class CoreManager
 
         bool IsCurrentExit() => !Volatile.Read(ref _shuttingDown) && IsCurrentGeneration(generation) &&
             (ReferenceEquals(process, _processService) || ReferenceEquals(process, _processPreService));
+        bool TunIsBeingDisabled() => _runningPairUsesTun && _config?.TunModeItem?.EnableTun == false;
     }
 
     #region Private

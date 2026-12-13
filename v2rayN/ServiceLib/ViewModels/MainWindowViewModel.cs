@@ -617,7 +617,7 @@ public partial class MainWindowViewModel : MyReactiveObject
         }
     }
 
-    private async Task FullConfigTemplateAsync()
+    public async Task FullConfigTemplateAsync()
     {
         var fullConfigTemplateViewModel = new FullConfigTemplateViewModel();
         var ret = await AppManager.Instance.WindowDialog.ShowDialogAsync(fullConfigTemplateViewModel);

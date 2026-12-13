@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace V2FlashL.KillSwitch;
 
 /// <summary>
@@ -9,8 +7,7 @@ namespace V2FlashL.KillSwitch;
 public sealed class MacOsPfGuard : IEgressGuard
 {
     private const string Anchor = KillSwitchRuleBuilder.PfAnchor;
-    private static readonly SemaphoreSlim Gate = new(1, 1);
-    private bool _armed;
+    private volatile bool _armed;
 
     public bool IsArmed => _armed;
     public string PlatformName => "macos/pf";
@@ -49,18 +46,13 @@ public sealed class MacOsPfGuard : IEgressGuard
     public async Task<EgressGuardResult> DisarmAsync()
     {
         var result = await RunPfAsync($"-a {Anchor} -F rules");
+        if (!result.Ok) return result;
         GuardMarker.Delete();
         _armed = false;
         return result;
     }
 
-    public async Task<EgressGuardResult> RecoverStaleAsync()
-    {
-        var result = await RunPfAsync($"-a {Anchor} -F rules");
-        GuardMarker.Delete();
-        _armed = false;
-        return result;
-    }
+    public Task<EgressGuardResult> RecoverStaleAsync() => DisarmAsync();
 
     private static async Task<EgressGuardResult> RunPfAsync(string arguments)
     {

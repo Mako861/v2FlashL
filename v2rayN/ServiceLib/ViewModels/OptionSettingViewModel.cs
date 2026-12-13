@@ -459,9 +459,13 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         {
             await AutoStartupHandler.UpdateTask(_config);
             AppManager.Instance.Reset();
-            if (!KillSwitchHardEnabled && V2FlashLHost.Current.IsHardKillSwitchArmed)
+            if ((!KillSwitchHardEnabled || !KillSwitchEnabled) && V2FlashLHost.Current.IsHardKillSwitchArmed)
             {
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                var disarm = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                if (!disarm.Success)
+                {
+                    NoticeManager.Instance.Enqueue($"Не удалось снять Kill Switch: {disarm.Msg}");
+                }
             }
             StatusBarViewModel.Instance.RefreshKillSwitchStatus();
 

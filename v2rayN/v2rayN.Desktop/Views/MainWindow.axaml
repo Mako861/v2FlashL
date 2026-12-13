@@ -3,6 +3,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:conv="clr-namespace:v2rayN.Desktop.Converters"
     xmlns:dd="clr-namespace:v2rayN.Desktop.DesignData"
     xmlns:dialogHost="clr-namespace:DialogHostAvalonia;assembly=DialogHost.Avalonia"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -18,6 +19,9 @@
     ShowInTaskbar="True"
     WindowStartupLocation="CenterScreen"
     mc:Ignorable="d">
+    <Window.Resources>
+        <conv:HealthToBrushConverter x:Key="HealthToBrush" />
+    </Window.Resources>
     <dialogHost:DialogHost CloseOnClickAway="True" DisableOpeningAnimation="True">
         <DockPanel>
             <DockPanel Margin="{StaticResource Margin8}" DockPanel.Dock="Top">
@@ -96,6 +100,7 @@
 
                     <MenuItem x:Name="menuV2FlashL" Header="v2FlashL">
                         <MenuItem x:Name="menuV2FlashLRules" Header="Rules" />
+                        <MenuItem x:Name="menuV2FlashLGlobalRules" Header="Правила для Global" />
                         <Separator />
                         <MenuItem x:Name="menuV2FlashLDiagnosticLog" Header="Diagnostic log" />
                         <MenuItem
@@ -110,6 +115,9 @@
                         <MenuItem x:Name="menuV2FlashLOnboarding" Header="Как импортировать подписку" />
                         <MenuItem x:Name="menuV2FlashLKillSwitchHelp" Header="Kill Switch — справка" />
                         <MenuItem x:Name="menuV2FlashLRulesHelp" Header="Редактор правил" />
+                        <Separator />
+                        <MenuItem x:Name="menuV2FlashLGitHub" Header="GitHub v2FlashL" />
+                        <MenuItem x:Name="menuV2RayNGitHub" Header="v2RayN (GitHub)" />
                         <Separator />
                     </MenuItem>
 
@@ -127,6 +135,32 @@
                     Content="{x:Static resx:ResUI.menuNewUpdate}"
                     IsVisible="False" />
             </DockPanel>
+
+            <Border
+                x:Name="healthBanner"
+                Margin="8,0,8,6"
+                BorderBrush="{DynamicResource SemiColorBorder}"
+                BorderThickness="1"
+                Background="{DynamicResource SemiColorFill1}"
+                CornerRadius="6"
+                DockPanel.Dock="Top"
+                ToolTip.Tip="{Binding StatusBarViewModel.HealthTooltip}">
+                <Grid ColumnDefinitions="4,*">
+                    <Border
+                        Grid.Column="0"
+                        Background="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}}"
+                        CornerRadius="6,0,0,6" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Margin="10,6,12,6"
+                        VerticalAlignment="Center"
+                        FontSize="13"
+                        FontWeight="Medium"
+                        Foreground="{DynamicResource SemiColorText0}"
+                        Text="{Binding StatusBarViewModel.HealthText}"
+                        TextWrapping="Wrap" />
+                </Grid>
+            </Border>
 
             <ContentControl x:Name="contentStatusBarView" DockPanel.Dock="Bottom" />
 

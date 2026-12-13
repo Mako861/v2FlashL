@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -17,6 +18,8 @@ using V2FlashL.Core;
 using V2FlashL.Diagnostics;
 using V2FlashL.KillSwitch;
 
+[assembly: InternalsVisibleTo("V2FlashL.Tests")]
+
 namespace V2FlashL.Integration;
 
 public sealed class V2FlashLHostImpl : IV2FlashLHost
@@ -25,16 +28,49 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
     private const int DefaultProtectPort = 2081;
     private const string PreIdPrefix = "v2fl-pre-";
     private const string TunDeviceName = "v2flashl_tun";
-    private static readonly IEgressGuard EgressGuard = EgressGuardFactory.Create();
-    private static readonly SemaphoreSlim GuardGate = new(1, 1);
+    private static readonly GuardState SharedGuard = new(EgressGuardFactory.Create());
     private readonly PlanStore _planStore;
-    private bool _keepGuardOnStop;
-    private string? _egressGuardStatus;
+    private readonly GuardState _guard;
+    private readonly Action _beginShutdown;
+    private readonly Func<Task> _saveConfig;
 
     public V2FlashLHostImpl(PlanStore? planStore = null)
+        : this(planStore ?? PlanStore.Instance, SharedGuard,
+            static () => CoreManager.Instance.BeginShutdown(), ConfigTextHandler.SaveConfig)
     {
-        _planStore = planStore ?? PlanStore.Instance;
     }
+
+    internal V2FlashLHostImpl(PlanStore planStore, IEgressGuard guard, Action beginShutdown, Func<Task> saveConfig)
+        : this(planStore, new GuardState(guard), beginShutdown, saveConfig)
+    {
+    }
+
+    private V2FlashLHostImpl(PlanStore planStore, GuardState guard, Action beginShutdown, Func<Task> saveConfig)
+    {
+        _planStore = planStore;
+        _guard = guard;
+        _beginShutdown = beginShutdown;
+        _saveConfig = saveConfig;
+    }
+
+    private sealed class GuardState(IEgressGuard egressGuard)
+    {
+        // Gate serializes OS operations. StateLock lets OFF/disarm/exit invalidate
+        // pending arms *before* waiting on Gate and orders that intent with arm's dispatch.
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public readonly object StateLock = new();
+        public readonly IEgressGuard Platform = egressGuard;
+        public long ArmRevision;
+        public int PendingDisarms;
+        public bool ShuttingDown;
+        public bool KeepOnStop;
+        public volatile string? Status;
+    }
+
+    private enum GuardDecision { Arm, Disabled, Cancelled }
+
+    private IEgressGuard EgressGuard => _guard.Platform;
+    private SemaphoreSlim GuardGate => _guard.Gate;
 
     public static Func<IReadOnlyList<string>, Task<SubscriptionMode?>>? DialogHandler { get; set; }
 
@@ -42,7 +78,10 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
     private static V2FlashLItem Settings => Config.V2FlashLItem ??= new();
 
     public bool IsEnabled => true;
-    public bool KillSwitchEnabled => Settings.KillSwitchEnabled;
+    public bool KillSwitchEnabled
+    {
+        get { lock (_guard.StateLock) return Settings.KillSwitchEnabled; }
+    }
     public bool IsTunOnlyMode => Settings.TunOnly;
     public bool CanStartTun => Environment.IsPrivilegedProcess || AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
     public string DisplayVersion => V2FlashLConstants.DisplayVersion;
@@ -52,7 +91,7 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
     public int? ClashControllerPort
         => _planStore.TryGetRunning(out var state) ? state.ControllerPort : null;
     public bool IsHardKillSwitchArmed => EgressGuard.IsArmed;
-    public string? EgressGuardStatus => _egressGuardStatus;
+    public string? EgressGuardStatus => _guard.Status;
 
     public bool IsV2FlashL(ProfileItem node)
         => node.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
@@ -73,10 +112,7 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
         }
         // A successful start means the working tunnel is back: remove any block
         // left by a previous failure/reload so traffic flows again.
-        if (EgressGuard.IsArmed)
-        {
-            await DisarmEgressGuardAsync();
-        }
+        await ClearEgressGuardAsync();
         // The OS guard is armed on failure only, not during normal operation:
         // arming while the VPN is healthy risks blocking the working tunnel
         // (WFP/nftables mistakes) and is not needed - the guard's job is to
@@ -93,38 +129,70 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
         // Reload stops the previous pair after generating the candidate.
         // Clear only the credentials of the pair that actually ran.
         ClearRunningController();
-        if (!_keepGuardOnStop)
-        {
-            await DisarmEgressGuardAsync();
-        }
+        await ClearEgressGuardAsync(keepAfterCrash: true);
     }
 
     public async Task OnCoreFailedAsync(string reason)
     {
+        // A crash queued before or during a disarm must not rearm the guard,
+        // even if the disarm finishes before this callback acquires Gate.
+        long? armRevision;
+        lock (_guard.StateLock)
+        {
+            armRevision = _guard.PendingDisarms == 0 ? _guard.ArmRevision : null;
+        }
         // The reason is intentionally not logged: it may be derived from a
         // subscription payload. Callers already surface a sanitized message.
         ClearRunningController();
-        // Arm only for a real crash. A failed/unstable start (bad rules, no
-        // privileges) must not lock the machine offline; clear any stale block.
+        // A failed/unstable start must not lock the machine offline.
         if (!string.Equals(reason, "unexpected-core-exit", StringComparison.Ordinal))
         {
-            _keepGuardOnStop = false;
-            await DisarmEgressGuardAsync();
+            await ClearEgressGuardAsync();
             return;
         }
-        // Keep the guard armed after a crash: traffic must go nowhere until the
-        // user disarms it or the application exits.
-        _keepGuardOnStop = true;
-        if (Settings.KillSwitchHard && KillSwitchEnabled)
+
+        await GuardGate.WaitAsync();
+        try
         {
-            await ArmEgressGuardAsync();
-            NoticeManager.Instance.SendMessageEx(EgressGuard.IsArmed
-                ? "Hard Kill Switch: сеть заблокирована до снятия блокировки."
-                : $"Hard Kill Switch не смог включиться: {_egressGuardStatus ?? "неизвестная ошибка"}. Сеть не заблокирована.");
+            GuardDecision decision;
+            lock (_guard.StateLock) decision = GetGuardDecision(armRevision);
+            if (decision == GuardDecision.Arm && !EgressGuard.IsArmed)
+            {
+                await ArmEgressGuardUnderGateAsync(armRevision);
+            }
+
+            lock (_guard.StateLock)
+            {
+                // The platform call can be asynchronous. Settings may have
+                // changed during it, including via the settings dialog.
+                decision = GetGuardDecision(armRevision);
+                if (decision == GuardDecision.Arm)
+                {
+                    _guard.KeepOnStop = EgressGuard.IsArmed;
+                    NoticeManager.Instance.SendMessageEx(_guard.KeepOnStop
+                        ? "Hard Kill Switch: сеть заблокирована до снятия блокировки."
+                        : $"Hard Kill Switch не смог включиться: {_guard.Status ?? "неизвестная ошибка"}.");
+                    return;
+                }
+            }
+
+            if (decision == GuardDecision.Disabled)
+            {
+                var result = await DisarmEgressGuardUnderGateAsync(onlyIfArmed: true);
+                if (result.Success)
+                {
+                    NoticeManager.Instance.SendMessageEx("Hard Kill Switch выключен в настройках.");
+                }
+                else
+                {
+                    NotifyDisarmFailure(result);
+                }
+            }
+            // Cancelled is not an arm failure. The pending OFF/exit/disarm owns cleanup.
         }
-        else
+        finally
         {
-            NoticeManager.Instance.SendMessageEx("Hard Kill Switch выключен в настройках — блокировка сети не применялась.");
+            GuardGate.Release();
         }
     }
 
@@ -137,62 +205,19 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
         }
     }
 
-    public async Task<RetResult> DisarmHardKillSwitchAsync()
-    {
-        _keepGuardOnStop = false;
-        return await DisarmEgressGuardAsync();
-    }
+    public Task<RetResult> DisarmHardKillSwitchAsync() => RequestDisarmAsync();
 
     public async Task RecoverEgressGuardAsync()
     {
+        await GuardGate.WaitAsync();
         try
         {
             var result = await EgressGuard.RecoverStaleAsync();
-            _egressGuardStatus = result.Ok ? null : $"guard recovery: {result.Message}";
+            _guard.Status = result.Ok ? null : $"guard recovery: {result.Message}";
         }
         catch (Exception ex)
         {
-            _egressGuardStatus = $"guard recovery: {ex.GetType().Name}";
-        }
-    }
-
-    public async Task OnAppClosingAsync()
-    {
-        CoreManager.Instance.BeginShutdown();
-        var wasArmed = EgressGuard.IsArmed;
-        _keepGuardOnStop = false;
-        await DisarmEgressGuardAsync();
-        if (wasArmed)
-        {
-            NoticeManager.Instance.SendMessageEx("Kill Switch снят. После закрытия v2FlashL трафик пойдёт через сеть пользователя.");
-        }
-    }
-
-    private async Task ArmEgressGuardAsync()
-    {
-        await GuardGate.WaitAsync();
-        try
-        {
-            // Serialized arming: a second failure must not open a second WFP
-            // session while the previous one is still blocking the network.
-            if (EgressGuard.IsArmed)
-            {
-                return;
-            }
-            var result = await EgressGuard.ArmAsync(new EgressGuardOptions(
-                TunDeviceName,
-                ResolveMihomoPath() ?? string.Empty,
-                AllowLan: true,
-                AllowDhcp: true));
-            _egressGuardStatus = result.Ok
-                ? $"{EgressGuard.PlatformName}: armed"
-                : $"guard error: {result.Message}";
-            Logging.SaveLog($"V2FlashL hard kill switch: {_egressGuardStatus}");
-        }
-        catch (Exception ex)
-        {
-            _egressGuardStatus = $"guard error: {ex.GetType().Name}";
-            Logging.SaveLog($"V2FlashL hard kill switch failed: {ex.GetType().Name}");
+            _guard.Status = $"guard recovery: {ex.GetType().Name}";
         }
         finally
         {
@@ -200,25 +225,137 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
         }
     }
 
-    private async Task<RetResult> DisarmEgressGuardAsync()
+    public Task OnAppClosingAsync() => RequestDisarmAsync(shutdown: true);
+
+    private bool HardGuardEnabled()
+    {
+        var settings = Settings;
+        return settings.KillSwitchEnabled && settings.KillSwitchHard;
+    }
+
+    // Called with StateLock held. Config is the source of truth because the
+    // options and first-run dialogs also write these settings directly.
+    private GuardDecision GetGuardDecision(long? armRevision)
+        => _guard.ShuttingDown || _guard.PendingDisarms != 0 || armRevision != _guard.ArmRevision
+            ? GuardDecision.Cancelled
+            : HardGuardEnabled() ? GuardDecision.Arm : GuardDecision.Disabled;
+
+    private async Task ArmEgressGuardUnderGateAsync(long? armRevision)
+    {
+        var options = new EgressGuardOptions(TunDeviceName, ResolveMihomoPath() ?? string.Empty,
+            AllowLan: true, AllowDhcp: true);
+        try
+        {
+            Task<EgressGuardResult> arm;
+            lock (_guard.StateLock)
+            {
+                // This check and dispatch are ordered with OFF/exit/disarm.
+                if (GetGuardDecision(armRevision) != GuardDecision.Arm) return;
+                arm = EgressGuard.ArmAsync(options);
+            }
+            var result = await arm;
+            _guard.Status = result.Ok && EgressGuard.IsArmed
+                ? $"{EgressGuard.PlatformName}: armed"
+                : $"guard error: {result.Message}";
+        }
+        catch (Exception ex)
+        {
+            _guard.Status = $"guard error: {ex.GetType().Name}";
+        }
+        Logging.SaveLog($"V2FlashL hard kill switch: {_guard.Status}");
+    }
+
+    private async Task ClearEgressGuardAsync(bool keepAfterCrash = false)
     {
         await GuardGate.WaitAsync();
+        try
+        {
+            lock (_guard.StateLock)
+            {
+                if (keepAfterCrash && _guard.KeepOnStop && GetGuardDecision(_guard.ArmRevision) == GuardDecision.Arm)
+                    return;
+            }
+            var result = await DisarmEgressGuardUnderGateAsync(onlyIfArmed: true);
+            if (!result.Success) NotifyDisarmFailure(result);
+        }
+        finally
+        {
+            GuardGate.Release();
+        }
+    }
+
+    private async Task<RetResult> RequestDisarmAsync(bool turnOff = false, bool shutdown = false)
+    {
+        lock (_guard.StateLock)
+        {
+            if (turnOff)
+            {
+                var settings = Settings;
+                settings.KillSwitchEnabled = false;
+                settings.KillSwitchPausedUntil = null;
+            }
+            _guard.ShuttingDown |= shutdown;
+            _guard.ArmRevision++;
+            _guard.PendingDisarms++;
+        }
+        try
+        {
+            if (shutdown) _beginShutdown();
+            await GuardGate.WaitAsync();
+            try
+            {
+                var wasArmed = EgressGuard.IsArmed;
+                var result = await DisarmEgressGuardUnderGateAsync();
+                if (!result.Success && (shutdown || turnOff))
+                {
+                    NotifyDisarmFailure(result);
+                }
+                else if (shutdown && wasArmed && result.Success)
+                {
+                    NoticeManager.Instance.SendMessageEx("Kill Switch снят. После закрытия v2FlashL трафик пойдёт через сеть пользователя.");
+                }
+                return result;
+            }
+            finally
+            {
+                GuardGate.Release();
+            }
+        }
+        finally
+        {
+            lock (_guard.StateLock) _guard.PendingDisarms--;
+        }
+    }
+
+    private async Task<RetResult> DisarmEgressGuardUnderGateAsync(bool onlyIfArmed = false)
+    {
+        // A failed cleanup must remain eligible for retry on stop/shutdown.
+        // IsArmed remains the platform's report of the actual firewall state.
+        lock (_guard.StateLock) _guard.KeepOnStop = false;
+        if (onlyIfArmed && !EgressGuard.IsArmed)
+        {
+            return new RetResult(true, "Kill Switch не активен.", null);
+        }
         try
         {
             var result = await EgressGuard.DisarmAsync();
-            _egressGuardStatus = result.Ok ? null : $"guard disarm: {result.Message}";
-            return new RetResult(result.Ok, _egressGuardStatus ?? "Kill Switch снят.", null);
+            if (result.Ok && !EgressGuard.IsArmed)
+            {
+                _guard.Status = null;
+                return new RetResult(true, "Kill Switch снят.", null);
+            }
+            _guard.Status = result.Ok ? "guard disarm: still armed" : $"guard disarm: {result.Message}";
         }
         catch (Exception ex)
         {
-            _egressGuardStatus = $"guard disarm: {ex.GetType().Name}";
-            return new RetResult(false, _egressGuardStatus, null);
+            _guard.Status = $"guard disarm: {ex.GetType().Name}";
         }
-        finally
-        {
-            GuardGate.Release();
-        }
+        Logging.SaveLog($"V2FlashL hard kill switch: {_guard.Status}");
+        return new RetResult(false, _guard.Status, null);
     }
+
+    private static void NotifyDisarmFailure(RetResult result)
+        => NoticeManager.Instance.SendMessageEx($"Не удалось снять Hard Kill Switch: {result.Msg}. Сеть может оставаться заблокированной.");
 
     private static string? ResolveMihomoPath()
     {
@@ -243,9 +380,20 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
 
     public async Task SetKillSwitchAsync(bool enabled)
     {
-        Settings.KillSwitchEnabled = enabled;
-        Settings.KillSwitchPausedUntil = null;
-        await ConfigTextHandler.SaveConfig();
+        if (!enabled)
+        {
+            await RequestDisarmAsync(turnOff: true);
+        }
+        else
+        {
+            lock (_guard.StateLock)
+            {
+                var settings = Settings;
+                settings.KillSwitchEnabled = true;
+                settings.KillSwitchPausedUntil = null;
+            }
+        }
+        await _saveConfig();
     }
 
     public Task<RetResult> ExportDiagnosticLogAsync() => DiagnosticLogService.ExportAsync();
@@ -354,6 +502,9 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
     }
 
     public string? BuildPreviewMihomoConfig(string? userRulesText)
+        => BuildPreviewMihomoConfig(userRulesText, globalRulesText: null);
+
+    public string? BuildPreviewMihomoConfig(string? userRulesText, string? globalRulesText)
     {
         lock (_planStore.SyncRoot)
         {
@@ -384,10 +535,12 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
                 {
                     xrayProcessPath = xrayExecutable;
                 }
-                var mode = string.Equals(app.V2FlashLItem?.RoutingMode, "global", StringComparison.OrdinalIgnoreCase)
+                // A Global editor preview shows the Global mode even if Rule is currently active.
+                var mode = globalRulesText is not null || string.Equals(app.V2FlashLItem?.RoutingMode, "global", StringComparison.OrdinalIgnoreCase)
                     ? MihomoMode.Global
                     : MihomoMode.Rule;
                 var rules = UserRuleTextParser.Parse(userRulesText ?? app.V2FlashLItem?.UserRulesText, MihomoConfigGenerator.ProxyName);
+                var globalRules = UserRuleTextParser.Parse(globalRulesText ?? app.V2FlashLItem?.GlobalRulesText, MihomoConfigGenerator.ProxyName);
                 var yaml = MihomoConfigGenerator.Generate(new MihomoGenerationInput(
                     state.Plan,
                     state.Converted,
@@ -397,7 +550,8 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
                     state.ServerDomainsOrIps,
                     state.ControllerPort,
                     xrayProcessPath,
-                    state.ControllerSecret));
+                    state.ControllerSecret,
+                    GlobalUserRules: globalRules));
                 var header = string.Join('\n',
                     "# v2FlashL preview config",
                     $"# mode: {mode}",
@@ -450,6 +604,7 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
             }
             var mode = ResolveMode(preContext);
             var userRules = UserRuleTextParser.Parse(preContext.AppConfig.V2FlashLItem?.UserRulesText, MihomoConfigGenerator.ProxyName);
+            var globalRules = UserRuleTextParser.Parse(preContext.AppConfig.V2FlashLItem?.GlobalRulesText, MihomoConfigGenerator.ProxyName);
             // The current Mihomo may still own this port. Never bind it while
             // preparing a candidate; publish the credentials only on start.
             var controllerPort = _planStore.TryGetRunning(out var running)
@@ -464,7 +619,8 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
                 state.ServerDomainsOrIps,
                 controllerPort,
                 xrayProcessPath,
-                state.ControllerSecret);
+                state.ControllerSecret,
+                GlobalUserRules: globalRules);
             var yaml = MihomoConfigGenerator.Generate(input);
             var header = string.Join('\n',
                 "# v2FlashL generated config",
@@ -510,34 +666,150 @@ public sealed class V2FlashLHostImpl : IV2FlashLHost
         return MihomoMode.Rule;
     }
 
+    private const UnixFileMode ArchiveFileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const string ArchiveReadme = "v2FlashL generated configs (last 10 per kind).\r\nsecrets masked; raw runtime configs are not stored\r\n";
+    private static int _archiveWindowsModeLogged;
+
     private static void ArchiveConfig(string kind, string content, string sourceHash)
     {
         try
         {
             var dir = Path.Combine(Utils.GetBinConfigPath(), "v2flashl-archive");
             Directory.CreateDirectory(dir);
+            if (OperatingSystem.IsWindows() && Interlocked.Exchange(ref _archiveWindowsModeLogged, 1) == 0)
+                Logging.SaveLog("V2FlashL archive: using inherited Windows ACLs.");
+            TrySetArchiveMode(dir, ArchiveFileMode | UnixFileMode.UserExecute);
             var readme = Path.Combine(dir, "README.txt");
-            if (!File.Exists(readme))
+            if (!File.Exists(readme) || File.ReadAllText(readme) != ArchiveReadme)
             {
-                File.WriteAllText(readme, "v2FlashL generated configs (last 10 per kind).\r\nThese files contain runtime secrets (keys/passwords); do not share them.\r\n");
+                // Older versions wrote raw copies for both cores, including latest-*.
+                SanitizeLegacyArchive(dir, "config", "json");
+                SanitizeLegacyArchive(dir, "configPre", "yaml");
+                WriteArchiveFile(readme, ArchiveReadme);
             }
+            else
+            {
+                TrySetArchiveMode(readme, ArchiveFileMode);
+            }
+
+            var sanitized = SanitizeArchiveContent(kind, content);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
             var suffix = sourceHash.Length >= 8 ? sourceHash[..8] : "unknown";
             var extension = kind == "configPre" ? "yaml" : "json";
             var name = $"{kind}-{stamp}-{suffix}.{extension}";
-            File.WriteAllText(Path.Combine(dir, name), content);
-            File.WriteAllText(Path.Combine(dir, $"latest-{kind}.{extension}"), content);
+            WriteArchiveFile(Path.Combine(dir, name), sanitized);
+            WriteArchiveFile(Path.Combine(dir, $"latest-{kind}.{extension}"), sanitized);
             var files = Directory.GetFiles(dir, $"{kind}-*.{extension}")
                 .Select(f => new FileInfo(f))
                 .OrderByDescending(f => f.CreationTimeUtc)
-                .Skip(10)
-                .Select(f => f.FullName)
-                .ToList();
-            foreach (var file in files) File.Delete(file);
+                .ThenByDescending(f => f.Name, StringComparer.Ordinal)
+                .Skip(10);
+            foreach (var file in files) file.Delete();
         }
         catch (Exception ex)
         {
             Logging.SaveLog($"V2FlashL archive failed: {ex.GetType().Name}");
+        }
+    }
+
+    private static void SanitizeLegacyArchive(string dir, string kind, string extension)
+    {
+        var latest = Path.Combine(dir, $"latest-{kind}.{extension}");
+        var files = Directory.GetFiles(dir, $"{kind}-*.{extension}");
+        foreach (var file in File.Exists(latest) ? files.Append(latest) : files)
+        {
+            TrySetArchiveMode(file, ArchiveFileMode);
+            WriteArchiveFile(file, SanitizeArchiveContent(kind, File.ReadAllText(file)));
+        }
+    }
+
+    private static void WriteArchiveFile(string path, string content)
+    {
+        File.WriteAllText(path, content);
+        TrySetArchiveMode(path, ArchiveFileMode);
+    }
+
+    private static void TrySetArchiveMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"V2FlashL archive permissions failed: {ex.GetType().Name}");
+        }
+    }
+
+    private static readonly Regex ArchiveYamlSecretLine = new(
+        """^(?<prefix>[ \t]*(?:-[ \t]+)*(?<quote>["']?)(?:password|secret|private-key|public-key|uuid|auth)\k<quote>[ \t]*:)(?=[ \t]|\r?$)""" +
+        """(?<spacing>[ \t]*)(?<value>"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:''|[^'\r\n])*'|[^\r\n]*?)""" +
+        """(?<suffix>[ \t]*(?:[ \t]#[^\r\n]*)?)(?=\r?$)""",
+        RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static string SanitizeArchiveContent(string kind, string content)
+    {
+        if (kind == "configPre")
+        {
+            // Mihomo generation emits single-line scalar values. Keep their quoting style
+            // (or add quotes for a plain scalar so the mask isn't read as an alias).
+            return ArchiveYamlSecretLine.Replace(content, match => match.Groups["prefix"].Value +
+                (match.Groups["spacing"].Length == 0 ? " " : match.Groups["spacing"].Value) +
+                (match.Groups["value"].Value.StartsWith('"') ? "\"***\"" : "'***'") + match.Groups["suffix"].Value);
+        }
+
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(content);
+            if (json.RootElement.ValueKind is System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array)
+            {
+                using var buffer = new MemoryStream();
+                using var writer = new System.Text.Json.Utf8JsonWriter(buffer);
+                WriteArchiveJson(writer, json.RootElement);
+                writer.Flush();
+                return System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+            }
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
+        {
+            // Invalid syntax or Unicode cannot be safely walked. Never archive the raw text.
+        }
+        return "{\"archive\":\"***\"}";
+    }
+
+    private static void WriteArchiveJson(System.Text.Json.Utf8JsonWriter writer, System.Text.Json.JsonElement element,
+        bool keyContext = false, bool idContext = false, bool mask = false)
+    {
+        switch (element.ValueKind)
+        {
+            case System.Text.Json.JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    var name = property.Name.ToLowerInvariant();
+                    var secret = name is "password" or "secret" or "privatekey" or "private-key" or "publickey" or "public-key"
+                        or "auth" or "psk" or "secretkey" or "presharedkey"
+                        || (keyContext && name is "key" or "pass")
+                        || (idContext && name == "id");
+                    var username = (name is "username" or "user") && property.Value.ValueKind == System.Text.Json.JsonValueKind.String;
+                    writer.WritePropertyName(property.Name);
+                    WriteArchiveJson(writer, property.Value,
+                        keyContext || name is "settings" or "users" or "ss" or "wireguard",
+                        idContext || name is "settings" or "users" or "vnext" or "clients",
+                        secret || (mask && !username));
+                }
+                writer.WriteEndObject();
+                break;
+            case System.Text.Json.JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray()) WriteArchiveJson(writer, item, keyContext, idContext, mask);
+                writer.WriteEndArray();
+                break;
+            default:
+                if (mask && element.ValueKind != System.Text.Json.JsonValueKind.Null) writer.WriteStringValue("***");
+                else element.WriteTo(writer);
+                break;
         }
     }
 

@@ -131,10 +131,14 @@ public static class MihomoConfigGenerator
             }
         }
         builder.AppendLine("  #endregion subscription rules");
-        if (input.Mode != MihomoMode.Global && !markerSeen) AppendUserRules(builder, input.UserRules);
         var fallback = ProxyName;
-        if (input.Mode != MihomoMode.Global)
+        if (input.Mode == MihomoMode.Global)
         {
+            AppendUserRules(builder, input.GlobalUserRules, "v2FlashL global rules", skipEmpty: true);
+        }
+        else
+        {
+            if (!markerSeen) AppendUserRules(builder, input.UserRules);
             if (report.Incomplete) builder.AppendLine("  # warning: incomplete routing conversion; using Xray as the fail-safe fallback.");
             else fallback = input.ConvertedRules.CatchAllPolicy ?? ProxyName;
         }
@@ -145,11 +149,13 @@ public static class MihomoConfigGenerator
         return yaml;
     }
 
-    private static void AppendUserRules(StringBuilder builder, IReadOnlyList<UserRule>? rules)
+    private static void AppendUserRules(StringBuilder builder, IReadOnlyList<UserRule>? rules,
+        string regionName = "v2FlashL user rules", bool skipEmpty = false)
     {
         var active = rules?.Where(x => x.Enabled).ToList() ?? [];
-        builder.AppendLine($"  # v2FlashL user rules: {active.Count} active");
-        builder.AppendLine("  #region v2FlashL user rules");
+        if (skipEmpty && active.Count == 0) return;
+        builder.AppendLine($"  # {regionName}: {active.Count} active");
+        builder.AppendLine($"  #region {regionName}");
         for (var i = 0; i < active.Count; i++)
         {
             var rule = active[i];
@@ -160,7 +166,7 @@ public static class MihomoConfigGenerator
             builder.AppendLine($"  # user-rule-{i + 1}: {rule.Type} -> {rule.Policy}");
             builder.AppendLine($"  - {Quote(line)}");
         }
-        builder.AppendLine("  #endregion v2FlashL user rules");
+        builder.AppendLine($"  #endregion {regionName}");
     }
 
     private static void AppendRuleLine(StringBuilder builder, string line)

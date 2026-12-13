@@ -298,6 +298,81 @@ public class CoreTests
     }
 
     [Test]
+    public async Task GlobalModeAppliesOnlyActiveGlobalUserRulesBeforeXrayFallback()
+    {
+        var globalRules = UserRuleTextParser.Parse("""
+            DOMAIN-SUFFIX,example.ru,DIRECT
+            GEOSITE,category-ru,DIRECT
+            GEOIP,RU,DIRECT
+            """, MihomoConfigGenerator.ProxyName);
+        var yaml = MihomoConfigGenerator.Generate(new(Plan(), ConvertRules("[]"),
+            Mode: MihomoMode.Global,
+            GlobalUserRules: [.. globalRules, new("DOMAIN", "disabled.test", "DIRECT", Enabled: false)]));
+
+        var stream = new YamlStream();
+        stream.Load(new StringReader(yaml));
+        var root = (YamlMappingNode)stream.Documents.Single().RootNode;
+        var rules = ((YamlSequenceNode)root.Children[new YamlScalarNode("rules")]).Children
+            .Cast<YamlScalarNode>().Select(node => node.Value).ToArray();
+        var expected = new[]
+        {
+            "DOMAIN-SUFFIX,example.ru,DIRECT",
+            "GEOSITE,category-ru,DIRECT",
+            "GEOIP,RU,DIRECT",
+            $"MATCH,{MihomoConfigGenerator.ProxyName}",
+        };
+        // v2FlashL emulates Global using Mihomo's rule mode and a proxy fallback.
+        await Assert.That(((YamlScalarNode)root.Children[new YamlScalarNode("mode")]).Value).IsEqualTo("rule");
+        await Assert.That(rules[^expected.Length..].SequenceEqual(expected)).IsTrue();
+        await Assert.That(yaml).DoesNotContain("disabled.test");
+        await Assert.That(yaml).Contains("#region v2FlashL global rules");
+        await Assert.That(yaml).Contains("# v2FlashL global rules: 3 active");
+    }
+
+    [Test]
+    public async Task DefaultGlobalRulesSeedRussianBypassFromFirstLaunch()
+    {
+        var item = new V2FlashLItem();
+
+        await Assert.That(item.GlobalRulesText).Contains("GEOSITE,category-ru,DIRECT");
+        await Assert.That(item.GlobalRulesText).Contains("GEOIP,RU,DIRECT");
+        await Assert.That(item.GlobalRulesDefaultSeeded).IsFalse();
+
+        var parsed = UserRuleTextParser.Parse(item.GlobalRulesText, MihomoConfigGenerator.ProxyName);
+        await Assert.That(parsed.Count(x => x.Enabled)).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task RuleModeIgnoresGlobalUserRules()
+    {
+        var input = new MihomoGenerationInput(Plan(), ConvertRules("[]"),
+            [new("DOMAIN", "rule.test", "DIRECT")], Mode: MihomoMode.Rule);
+        var yaml = MihomoConfigGenerator.Generate(input with
+        {
+            GlobalUserRules = [new("DOMAIN-SUFFIX", "example.ru", "DIRECT")],
+        });
+
+        await Assert.That(yaml).Contains("DOMAIN,rule.test,DIRECT");
+        await Assert.That(yaml).IsEqualTo(MihomoConfigGenerator.Generate(input));
+    }
+
+    [Test]
+    public async Task EmptyGlobalUserRulesDoNotChangeGlobalConfig()
+    {
+        var input = new MihomoGenerationInput(Plan(), ConvertRules("[]"), Mode: MihomoMode.Global);
+        var baseline = MihomoConfigGenerator.Generate(input);
+        var empty = MihomoConfigGenerator.Generate(input with { GlobalUserRules = [] });
+        var disabled = MihomoConfigGenerator.Generate(input with
+        {
+            GlobalUserRules = [new("DOMAIN-SUFFIX", "example.ru", "DIRECT", Enabled: false)],
+        });
+
+        await Assert.That(baseline).DoesNotContain("#region v2FlashL global rules");
+        await Assert.That(empty).IsEqualTo(baseline);
+        await Assert.That(disabled).IsEqualTo(baseline);
+    }
+
+    [Test]
     public async Task UnsupportedConjunctsAndAmbiguousValuesDiscardTheWholeRule()
     {
         foreach (var matcher in new[] { "source", "sourcePort", "protocol", "inboundTag", "attrs", "user", "level", "balancerTag", "futureMatcher" })

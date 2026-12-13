@@ -5,6 +5,7 @@ using DialogHostAvalonia;
 using v2rayN.Desktop.Base;
 using v2rayN.Desktop.Common;
 using v2rayN.Desktop.Manager;
+using ServiceLib.V2FlashL;
 
 namespace v2rayN.Desktop.Views;
 
@@ -37,7 +38,11 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         menuBackupAndRestore.Click += MenuBackupAndRestore_Click;
         menuSubscriptionWorkflow.Click += MenuSubscriptionWorkflow_Click;
         menuClose.Click += MenuClose_Click;
+        menuFullConfigTemplate.Click += MenuFullConfigTemplate_Click;
         menuV2FlashLRules.Click += MenuV2FlashLRules_Click;
+        menuV2FlashLGlobalRules.Click += MenuV2FlashLGlobalRules_Click;
+        menuV2RayNGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.UpstreamRepositoryUrl);
+        menuV2FlashLGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.RepositoryUrl);
         menuV2FlashLOnboarding.Click += async (_, _) =>
             await new V2FlashLDocWindow(V2FlashLDocs.SubscriptionTitle, V2FlashLDocs.SubscriptionBody).ShowDialog(this);
         menuV2FlashLKillSwitchHelp.Click += async (_, _) =>
@@ -83,7 +88,6 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
             this.BindCommand(ViewModel, vm => vm.OptionSettingCmd, v => v.menuOptionSetting).DisposeWith(disposables);
             this.BindCommand(ViewModel, vm => vm.RoutingSettingCmd, v => v.menuRoutingSetting).DisposeWith(disposables);
             this.BindCommand(ViewModel, vm => vm.DNSSettingCmd, v => v.menuDNSSetting).DisposeWith(disposables);
-            this.BindCommand(ViewModel, vm => vm.FullConfigTemplateCmd, v => v.menuFullConfigTemplate).DisposeWith(disposables);
             this.BindCommand(ViewModel, vm => vm.GlobalHotkeySettingCmd, v => v.menuGlobalHotkeySetting).DisposeWith(disposables);
             this.BindCommand(ViewModel, vm => vm.RebootAsAdminCmd, v => v.menuRebootAsAdmin).DisposeWith(disposables);
             this.BindCommand(ViewModel, vm => vm.ClearServerStatisticsCmd, v => v.menuClearServerStatistics).DisposeWith(disposables);
@@ -640,6 +644,30 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     private async void MenuV2FlashLRules_Click(object? sender, RoutedEventArgs e)
     {
         var window = new V2FlashLUserRulesWindow();
+        await window.ShowDialog(this);
+    }
+
+    private async void MenuFullConfigTemplate_Click(object? sender, RoutedEventArgs e)
+    {
+        var choiceWindow = new V2FlashLConfigEditorChoiceWindow();
+        var choice = await choiceWindow.ShowDialog<V2FlashLConfigEditorChoice>(this);
+        switch (choice)
+        {
+            case V2FlashLConfigEditorChoice.Standard:
+                await ViewModel.FullConfigTemplateAsync();
+                break;
+            case V2FlashLConfigEditorChoice.UserRules:
+                await new V2FlashLUserRulesWindow().ShowDialog(this);
+                break;
+            case V2FlashLConfigEditorChoice.GlobalRules:
+                await new V2FlashLUserRulesWindow(globalRules: true).ShowDialog(this);
+                break;
+        }
+    }
+
+    private async void MenuV2FlashLGlobalRules_Click(object? sender, RoutedEventArgs e)
+    {
+        var window = new V2FlashLUserRulesWindow(globalRules: true);
         await window.ShowDialog(this);
     }
 

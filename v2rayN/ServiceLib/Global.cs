@@ -3,6 +3,7 @@ namespace ServiceLib;
 public class Global
 {
     // Technical identifier used for the existing data directory; do not rebrand it.
+    // App updates are served from V2FlashLConstants.UpdateRepository (fork), not upstream.
     public const string AppName = "v2rayN";
     public const string DisplayName = "v2FlashL";
     public const string GithubUrl = "https://github.com";
@@ -711,7 +712,7 @@ public class Global
         { ECoreType.overtls, "ShadowsocksR-Live/overtls" },
         { ECoreType.shadowquic, "spongebob888/shadowquic" },
         { ECoreType.mieru, "enfein/mieru" },
-        { ECoreType.v2rayN, "Mako861/v2FlashL" },
+        { ECoreType.v2rayN, V2FlashLConstants.UpdateRepository },
     };
 
     public static readonly List<string> OtherGeoUrls =

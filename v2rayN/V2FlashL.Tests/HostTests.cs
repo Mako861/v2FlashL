@@ -8,6 +8,7 @@ using ServiceLib.Models.CoreConfigs;
 using ServiceLib.Models.Entities;
 using ServiceLib.V2FlashL;
 using V2FlashL.Integration;
+using V2FlashL.KillSwitch;
 using YamlDotNet.RepresentationModel;
 
 namespace V2FlashL.Tests;
@@ -84,11 +85,116 @@ public class HostTests
             var stream = new YamlStream();
             stream.Load(new StringReader(yaml));
             await Assert.That(stream.Documents).Count().IsEqualTo(1);
+
+            await Assert.That(store.TryGet(pre.IndexId, out var state)).IsTrue();
+            var archive = ServiceLib.Common.Utils.GetBinConfigPath("v2flashl-archive");
+            var archivedXray = await File.ReadAllTextAsync(Path.Combine(archive, "latest-config.json"));
+            var archivedMihomo = await File.ReadAllTextAsync(Path.Combine(archive, "latest-configPre.yaml"));
+            await Assert.That(archivedXray).IsEqualTo(V2FlashLHostImpl.SanitizeArchiveContent("config", json.ToJsonString()));
+            await Assert.That(archivedMihomo).IsEqualTo(V2FlashLHostImpl.SanitizeArchiveContent("configPre", yaml));
+            await Assert.That(archivedXray).DoesNotContain(state.Plan.BridgePass).And.DoesNotContain(state.Plan.ProtectKeyBase64);
+            await Assert.That(archivedMihomo).DoesNotContain(state.Plan.BridgePass).And.DoesNotContain(state.Plan.ProtectKeyBase64)
+                .And.DoesNotContain(state.ControllerSecret!);
         }
         finally
         {
             File.Delete(source);
         }
+    }
+
+    [Test]
+    public async Task SanitizeArchiveJsonMasksCredentialsAndPreservesShapeAndOtherTypes()
+    {
+        const string input = """
+            {
+              "password":"top-password","secret":"controller-token","id":"stable-id","key":"label","username":"my-user",
+              "outbounds":[{"settings":{
+                "id":"d129aa1e-4e51-46d8-9d8d-fc438d89615f","secretKey":"wg-secret",
+                "vnext":[{"address":"example.test","port":443,"users":[{"id":"fe35897f-a0de-4e24-a727-98eb057ed0ab","key":"user-key","level":0}]}],
+                "peers":[{"publicKey":"wg-public","preSharedKey":"wg-shared"}],
+                "accounts":[{"user":"bridge-user","pass":"bridge-password"}],"auth":[{"username":"auth-user","token":"auth-value"},"another-token"]
+              },"streamSettings":{"realitySettings":{"privateKey":"reality-private","public-key":"reality-public"}}}],
+              "ss":{"key":"ss-key"},"wireguard":{"key":"wg-key","psk":"wg-psk","private-key":"wg-private"},
+              "dns":{"key":"retained-key","enable":true,"nameservers":["1.1.1.1",null]}
+            }
+            """;
+        var expected = JsonNode.Parse("""
+            {
+              "password":"***","secret":"***","id":"stable-id","key":"label","username":"my-user",
+              "outbounds":[{"settings":{
+                "id":"***","secretKey":"***",
+                "vnext":[{"address":"example.test","port":443,"users":[{"id":"***","key":"***","level":0}]}],
+                "peers":[{"publicKey":"***","preSharedKey":"***"}],
+                "accounts":[{"user":"bridge-user","pass":"***"}],"auth":[{"username":"auth-user","token":"***"},"***"]
+              },"streamSettings":{"realitySettings":{"privateKey":"***","public-key":"***"}}}],
+              "ss":{"key":"***"},"wireguard":{"key":"***","psk":"***","private-key":"***"},
+              "dns":{"key":"retained-key","enable":true,"nameservers":["1.1.1.1",null]}
+            }
+            """);
+
+        var sanitized = V2FlashLHostImpl.SanitizeArchiveContent("config", input);
+
+        await Assert.That(JsonNode.DeepEquals(JsonNode.Parse(sanitized), expected)).IsTrue();
+        await Assert.That(sanitized).DoesNotContain("bridge-password").And.DoesNotContain("d129aa1e-4e51-46d8-9d8d-fc438d89615f");
+    }
+
+    [Test]
+    public async Task SanitizeArchiveYamlMasksCredentialsWithoutChangingLayout()
+    {
+        var input = """
+            secret: 'controller#token'  # controller
+            listeners:
+              - name: protect
+                password: 'protect''password'
+            proxies:
+              - "uuid": proxy-user-id
+                username: 'bridge-user'
+                password: "bridge\"password"
+                private-key: wg-private
+                public-key: 'wg-public'
+            dns:
+              auth: resolver-auth
+              enable: true
+              nameserver:
+                - 'https://1.1.1.1/dns-query'
+            """.ReplaceLineEndings("\r\n");
+        var expected = """
+            secret: '***'  # controller
+            listeners:
+              - name: protect
+                password: '***'
+            proxies:
+              - "uuid": '***'
+                username: 'bridge-user'
+                password: "***"
+                private-key: '***'
+                public-key: '***'
+            dns:
+              auth: '***'
+              enable: true
+              nameserver:
+                - 'https://1.1.1.1/dns-query'
+            """.ReplaceLineEndings("\r\n");
+
+        var sanitized = V2FlashLHostImpl.SanitizeArchiveContent("configPre", input);
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(sanitized));
+
+        await Assert.That(sanitized).IsEqualTo(expected);
+        await Assert.That(yaml.Documents).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("{\"password\":\"truncated-secret")]
+    [Arguments("\"truncated-secret\"")]
+    [Arguments("{\"\\uD800\":\"truncated-secret\"}")]
+    public async Task SanitizeArchiveJsonDiscardsEmptyOrUnusableInput(string input)
+    {
+        var sanitized = V2FlashLHostImpl.SanitizeArchiveContent("config", input);
+
+        await Assert.That(sanitized).DoesNotContain("truncated-secret");
+        await Assert.That(JsonNode.Parse(sanitized)!["archive"]!.GetValue<string>()).IsEqualTo("***");
     }
 
     [Test]
@@ -195,6 +301,201 @@ public class HostTests
         V2FlashLHostImpl.DialogHandler = null;
         var mode = await new V2FlashLHostImpl(new PlanStore()).AskSubscriptionModeAsync(["https://example.test/sub"]);
         await Assert.That(mode).IsEqualTo(SubscriptionMode.V2RayN);
+    }
+
+    private const string UnexpectedExit = "unexpected-core-exit";
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public Task CrashKeepsTheGuardOnStopOnlyWhenBothSettingsAreOn(bool enabled, bool hard)
+        => WithTestGuardAsync(async (host, guard, settings) =>
+        {
+            settings.KillSwitchEnabled = enabled;
+            settings.KillSwitchHard = hard;
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await host.OnCoreStoppedAsync();
+            await Assert.That(guard.ArmCalls).IsEqualTo(enabled && hard ? 1 : 0);
+            await Assert.That(guard.IsArmed).IsEqualTo(enabled && hard);
+
+            // Even if settings were changed directly, a crash with both OFF
+            // must remove the existing guard rather than keeping it on stop.
+            settings.KillSwitchEnabled = false;
+            settings.KillSwitchHard = false;
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.IsArmed).IsFalse();
+            await Assert.That(guard.DisarmCalls).IsEqualTo(enabled && hard ? 1 : 0);
+        });
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task QueuedCrashCannotRearmAfterOffOrShutdown(bool shutdown)
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            guard.Recover = () => release.Task;
+            var holdGate = host.RecoverEgressGuardAsync();
+            var crash = host.OnCoreFailedAsync(UnexpectedExit);
+            var disarm = shutdown ? host.OnAppClosingAsync() : host.SetKillSwitchAsync(false);
+            try
+            {
+                await Assert.That(crash.IsCompleted).IsFalse();
+                await Assert.That(disarm.IsCompleted).IsFalse();
+                // Re-enabling does not revive work queued before OFF. It also
+                // cannot override shutdown, even for later crashes.
+                await host.SetKillSwitchAsync(true);
+            }
+            finally
+            {
+                release.SetResult();
+                await Task.WhenAll(holdGate, crash, disarm);
+            }
+            await Assert.That(guard.ArmCalls).IsEqualTo(0);
+            await Assert.That(guard.DisarmCalls).IsEqualTo(1);
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.ArmCalls).IsEqualTo(shutdown ? 0 : 1);
+        });
+
+    [Test]
+    public Task CrashDuringExplicitDisarmCannotRearmWhenItFinishes()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            guard.BeforeDisarm = () => release.Task;
+            var disarm = host.DisarmHardKillSwitchAsync();
+            var crash = host.OnCoreFailedAsync(UnexpectedExit);
+            try
+            {
+                await Assert.That(crash.IsCompleted).IsFalse();
+            }
+            finally
+            {
+                release.SetResult();
+                await Task.WhenAll(disarm, crash);
+            }
+            await Assert.That((await disarm).Success).IsTrue();
+            await Assert.That(guard.ArmCalls).IsEqualTo(0);
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+        });
+
+    [Test]
+    public Task SettingsOffDuringInFlightArmDisarmsBeforeTheCrashCallbackReturns()
+        => WithTestGuardAsync(async (host, guard, settings) =>
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            guard.BeforeArm = () => release.Task;
+            var crash = host.OnCoreFailedAsync(UnexpectedExit);
+            // Mimic the dialog that writes the hard setting directly. It may
+            // see IsArmed == false until the platform arm operation completes.
+            settings.KillSwitchHard = false;
+            release.SetResult();
+            await crash;
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+            await Assert.That(guard.DisarmCalls).IsEqualTo(1);
+            await Assert.That(host.IsHardKillSwitchArmed).IsFalse();
+        });
+
+    [Test]
+    public Task FailedDisarmReturnsFailureAndLeavesTheGuardEligibleForRetryOnStop()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            guard.FailDisarm = true;
+            var disarm = await host.DisarmHardKillSwitchAsync();
+            await Assert.That(disarm.Success).IsFalse();
+            await Assert.That(disarm.Msg!).Contains("test removal failed");
+            await Assert.That(host.IsHardKillSwitchArmed).IsTrue();
+
+            guard.FailDisarm = false;
+            await host.OnCoreStoppedAsync();
+            await Assert.That(guard.DisarmCalls).IsEqualTo(2);
+            await Assert.That(host.IsHardKillSwitchArmed).IsFalse();
+            await Assert.That(host.EgressGuardStatus).IsNull();
+        });
+
+    [Test]
+    public Task ShutdownWaitsForInFlightArmAndPreservesADisarmFailure()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            guard.BeforeArm = () => release.Task;
+            var crash = host.OnCoreFailedAsync(UnexpectedExit);
+            guard.FailDisarm = true;
+            var shutdown = host.OnAppClosingAsync();
+            try
+            {
+                await Assert.That(guard.DisarmCalls).IsEqualTo(0);
+            }
+            finally
+            {
+                release.SetResult();
+                await Task.WhenAll(crash, shutdown);
+            }
+            await Assert.That(guard.DisarmCalls).IsEqualTo(1);
+            await Assert.That(host.IsHardKillSwitchArmed).IsTrue();
+            await Assert.That(host.EgressGuardStatus!).Contains("test removal failed");
+
+            guard.FailDisarm = false;
+            await host.OnCoreStoppedAsync();
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+            await Assert.That(host.IsHardKillSwitchArmed).IsFalse();
+        });
+
+    private static async Task WithTestGuardAsync(Func<V2FlashLHostImpl, TestGuard, V2FlashLItem, Task> test)
+    {
+        var oldConfig = ConfigState.Instance.Current;
+        var settings = new V2FlashLItem { KillSwitchEnabled = true, KillSwitchHard = true };
+        var guard = new TestGuard();
+        var host = new V2FlashLHostImpl(new PlanStore(), guard, () => { }, () => Task.CompletedTask);
+        try
+        {
+            ConfigState.Instance.SetCurrent(new Config { V2FlashLItem = settings });
+            await test(host, guard, settings);
+        }
+        finally
+        {
+            ConfigState.Instance.SetCurrent(oldConfig);
+        }
+    }
+
+    private sealed class TestGuard : IEgressGuard
+    {
+        public string PlatformName => "test";
+        public bool IsArmed { get; private set; }
+        public int ArmCalls { get; private set; }
+        public int DisarmCalls { get; private set; }
+        public Func<Task>? Recover { get; set; }
+        public Func<Task>? BeforeArm { get; set; }
+        public Func<Task>? BeforeDisarm { get; set; }
+        public bool FailDisarm { get; set; }
+
+        public async Task<EgressGuardResult> RecoverStaleAsync()
+        {
+            if (Recover is not null) await Recover();
+            return EgressGuardResult.Success();
+        }
+
+        public async Task<EgressGuardResult> ArmAsync(EgressGuardOptions options)
+        {
+            ArmCalls++;
+            if (BeforeArm is not null) await BeforeArm();
+            IsArmed = true;
+            return EgressGuardResult.Success();
+        }
+
+        public async Task<EgressGuardResult> DisarmAsync()
+        {
+            DisarmCalls++;
+            if (BeforeDisarm is not null) await BeforeDisarm();
+            if (FailDisarm) return EgressGuardResult.Failure("test removal failed");
+            IsArmed = false;
+            return EgressGuardResult.Success();
+        }
     }
 
     private static Config TestConfig() => new()

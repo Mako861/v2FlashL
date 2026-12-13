@@ -1,6 +1,7 @@
 using ServiceLib;
 using ServiceLib.Handler.Data;
 using ServiceLib.Manager;
+using ServiceLib.V2FlashL;
 
 namespace v2rayN.Desktop.Views;
 
@@ -33,6 +34,10 @@ public partial class HardKillSwitchIntroWindow : Window
             config.V2FlashLItem.KillSwitchHard = enable;
             config.V2FlashLItem.HardKillSwitchIntroShown = true;
             await ConfigTextHandler.SaveConfig();
+            if (!enable && V2FlashLHost.Current.IsHardKillSwitchArmed)
+            {
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            }
         }
         catch (Exception ex)
         {

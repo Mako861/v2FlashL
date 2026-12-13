@@ -4,8 +4,7 @@ namespace V2FlashL.KillSwitch;
 public sealed class LinuxNftablesGuard : IEgressGuard
 {
     private const string Table = KillSwitchRuleBuilder.NftTable;
-    private static readonly SemaphoreSlim Gate = new(1, 1);
-    private bool _armed;
+    private volatile bool _armed;
 
     public bool IsArmed => _armed;
     public string PlatformName => "linux/nftables";
@@ -29,18 +28,23 @@ public sealed class LinuxNftablesGuard : IEgressGuard
     public async Task<EgressGuardResult> DisarmAsync()
     {
         var result = await RunNftAsync($"delete table inet {Table}", null);
+        if (!result.Ok)
+        {
+            // Deleting an absent table returns ENOENT on older nft versions.
+            // Confirm absence separately; permission/command failures are not success.
+            if (!result.Message.Contains("No such file or directory", StringComparison.Ordinal)) return result;
+            var query = $"list table inet {Table}";
+            var probe = await RunNftAsync(query, null);
+            if (probe.Ok || !probe.Message.Contains("No such file or directory", StringComparison.Ordinal)
+                || !probe.Message.Contains(query, StringComparison.Ordinal)) return result;
+            result = EgressGuardResult.Success("nftables guard already disarmed");
+        }
         GuardMarker.Delete();
         _armed = false;
         return result;
     }
 
-    public async Task<EgressGuardResult> RecoverStaleAsync()
-    {
-        var result = await RunNftAsync($"delete table inet {Table}", null);
-        GuardMarker.Delete();
-        _armed = false;
-        return result;
-    }
+    public Task<EgressGuardResult> RecoverStaleAsync() => DisarmAsync();
 
     private static async Task<EgressGuardResult> RunNftAsync(string arguments, string? stdin)
     {

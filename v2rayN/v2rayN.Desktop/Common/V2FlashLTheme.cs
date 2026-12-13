@@ -1,4 +1,5 @@
 using Avalonia.Media;
+using Avalonia.Threading;
 using ServiceLib.Enums;
 
 namespace v2rayN.Desktop.Common;
@@ -25,8 +26,11 @@ public static class V2FlashLTheme
 
         if (!IsSelected(theme))
         {
-            Remove();
-            app.RequestedThemeVariant = theme switch
+            var hadOverlay = _palette is not null && app.Resources.MergedDictionaries.Remove(_palette);
+            // A custom ThemeVariant does not inherit all Semi resource dictionaries,
+            // so the palette must be an overlay on top of the Semi dark theme.
+            app.Resources.ThemeDictionaries.Remove(new ThemeVariant(nameof(ETheme.V2FlashL), ThemeVariant.Dark));
+            var variant = theme switch
             {
                 nameof(ETheme.Dark) => ThemeVariant.Dark,
                 nameof(ETheme.Aquatic) => Semi.Avalonia.SemiTheme.Aquatic,
@@ -36,13 +40,22 @@ public static class V2FlashLTheme
                 nameof(ETheme.Light) => ThemeVariant.Light,
                 _ => ThemeVariant.Default
             };
+            app.RequestedThemeVariant = variant;
+            if (hadOverlay)
+            {
+                // Re-resolve dynamic resources after the overlay dictionary left
+                // the lookup chain. Re-setting the same value next tick forces a
+                // redraw of every open window.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    app.RequestedThemeVariant = ThemeVariant.Default;
+                    Dispatcher.UIThread.Post(() => app.RequestedThemeVariant = variant, DispatcherPriority.Background);
+                }, DispatcherPriority.Background);
+            }
             return;
         }
 
-        if (_palette is null)
-        {
-            _palette = BuildPalette();
-        }
+        _palette ??= BuildPalette();
         if (!app.Resources.MergedDictionaries.Contains(_palette))
         {
             app.Resources.MergedDictionaries.Add(_palette);
