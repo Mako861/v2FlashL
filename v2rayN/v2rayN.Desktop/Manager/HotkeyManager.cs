@@ -48,7 +48,8 @@ public sealed class HotkeyManager
 
         foreach (var item in _config.GlobalHotkeys)
         {
-            if (item.KeyCode is null or 0)
+            if (item.KeyCode is null or 0 || item.EGlobalHotkey is EGlobalHotkey.SystemProxyClear
+                or EGlobalHotkey.SystemProxySet or EGlobalHotkey.SystemProxyUnchanged or EGlobalHotkey.SystemProxyPac)
             {
                 continue;
             }

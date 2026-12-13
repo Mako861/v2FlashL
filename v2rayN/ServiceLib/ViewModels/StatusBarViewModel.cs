@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.ViewModels;
 
 public partial class StatusBarViewModel : MyReactiveObject
@@ -22,6 +24,12 @@ public partial class StatusBarViewModel : MyReactiveObject
     [Reactive]
     public partial RoutingItem SelectedRouting { get; set; }
 
+    private const string V2FlashLRoutingGlobalId = "v2flashl:global";
+    private const string V2FlashLRoutingRulesId = "v2flashl:rules";
+    private readonly SemaphoreSlim _routingRefreshLock = new(1, 1);
+    private readonly SemaphoreSlim _routingChangeLock = new(1, 1);
+    private bool _updatingRoutings;
+
     #endregion ObservableCollection
 
     public ReactiveCommand<RxVoid, RxVoid> AddServerViaClipboardCmd { get; }
@@ -32,6 +40,8 @@ public partial class StatusBarViewModel : MyReactiveObject
     public ReactiveCommand<RxVoid, RxVoid> NotifyLeftClickCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> ShowWindowCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> HideWindowCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> ToggleKillSwitchCmd { get; }
+    public ReactiveCommand<RxVoid, RxVoid> ExportDiagnosticLogCmd { get; }
 
     #region System Proxy
 
@@ -57,6 +67,9 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     [Reactive]
     public partial bool BlSystemProxyPacVisible { get; set; }
+
+    [Reactive]
+    public partial bool BlSystemProxyVisible { get; set; }
 
     #endregion System Proxy
 
@@ -89,6 +102,27 @@ public partial class StatusBarViewModel : MyReactiveObject
     [Reactive]
     public partial bool BlIsNonWindows { get; set; }
 
+    private bool _tunPreflightRunning;
+    private bool _tunToggleBusy;
+
+    public bool TunPreflightReady { get; private set; }
+
+    public Interaction<string, bool> ShowYesNoInteraction { get; } = new();
+
+    [Reactive]
+    public partial string HealthText { get; set; }
+
+    [Reactive]
+    public partial string HealthTooltip { get; set; }
+
+    [Reactive]
+    public partial bool KillSwitchOn { get; set; }
+
+    [Reactive]
+    public partial string KillSwitchText { get; set; }
+
+    public string KillSwitchTooltip => "Kill Switch: hard-режим блокирует прямой выход трафика при сбое ядер/TUN (Windows WFP, Linux nftables); soft — только останавливает ядра. Снятие — переключатель; при закрытии приложения снимается автоматически.";
+
     #endregion UI
 
     public StatusBarViewModel()
@@ -97,9 +131,21 @@ public partial class StatusBarViewModel : MyReactiveObject
         SelectedRouting = new();
         RunningServerToolTipText = GetRunningServerToolTipText("-");
         BlSystemProxyPacVisible = Utils.IsWindows();
+        BlSystemProxyVisible = false;
         BlIsNonWindows = Utils.IsNonWindows();
+        _config.V2FlashLItem ??= new();
+        _config.SystemProxyItem.SysProxyType = ESysProxyType.ForcedClear;
+        KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
+        RefreshKillSwitchStatus();
 
-        if (_config.TunModeItem.EnableTun && AllowEnableTun())
+        if (V2FlashLHost.Current.IsTunOnlyMode)
+        {
+            // Do not claim TUN before the View has requested privileges; otherwise
+            // DoEnableTun sees config==UI and never asks for UAC/sudo.
+            _config.TunModeItem.EnableTun = false;
+            EnableTun = false;
+        }
+        else if (_config.TunModeItem.EnableTun && AllowEnableTun())
         {
             EnableTun = true;
         }
@@ -112,7 +158,7 @@ public partial class StatusBarViewModel : MyReactiveObject
 
         this.WhenAnyValue(x => x.SelectedRouting)
             .Where(y => y != null && !y.Remarks.IsNullOrEmpty())
-            .SubscribeAsync(async _ => await RoutingSelectedChangedAsync());
+            .SubscribeAsync(async selected => await RoutingSelectedChangedAsync(selected));
 
         SystemProxySelected = (int)_config.SystemProxyItem.SysProxyType;
         this.WhenAnyValue(x => x.SystemProxySelected)
@@ -142,6 +188,24 @@ public partial class StatusBarViewModel : MyReactiveObject
             ShowHideWindowRequested.Publish(false);
             await Task.CompletedTask;
         });
+        ToggleKillSwitchCmd = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var target = !KillSwitchOn;
+            if (!target)
+            {
+                // Turning the switch off must remove the OS block first, even if
+                // the setting save fails afterwards.
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            }
+            await V2FlashLHost.Current.SetKillSwitchAsync(target);
+            KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
+            RefreshKillSwitchStatus();
+            RefreshHealth();
+            NoticeManager.Instance.SendMessageEx(KillSwitchOn
+                ? "Kill Switch активен. Пока v2FlashL запущен, трафик идёт только по правилам; при сбое — никуда."
+                : "Kill Switch снят. Трафик идёт через сеть пользователя.");
+        });
+        ExportDiagnosticLogCmd = ReactiveCommand.CreateFromTask(ExportDiagnosticLog);
 
         AddServerViaClipboardCmd = ReactiveCommand.CreateFromTask(async () =>
             {
@@ -199,11 +263,18 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     private async Task Init()
     {
+        RefreshHealth();
         await ConfigDbHandler.InitBuiltinRouting();
         await RefreshRoutingsMenu();
         await InboundDisplayStatus();
+        await SysProxyHandler.UpdateSysProxy(_config, true);
+        await ConfigTextHandler.SaveConfig();
         // The view refreshes its icon on initialization; interaction handlers are not registered yet.
         await ChangeSystemProxyAsync(_config.SystemProxyItem.SysProxyType, false);
+        if (KillSwitchOn)
+        {
+            NoticeManager.Instance.SendMessageEx("Kill Switch активен (soft). Весь трафик должен идти через v2FlashL; если ядро упадёт, TUN исчезнет. Снять: переключатель в статус-баре или трее.");
+        }
     }
 
     private async Task CopyProxyCmdToClipboard()
@@ -262,9 +333,10 @@ public partial class StatusBarViewModel : MyReactiveObject
         }
         else
         {
-            RunningServerDisplay = ResUI.CheckServerSettings;
+            RunningServerDisplay = "Профиль не выбран";
             RunningServerToolTipText = GetRunningServerToolTipText(RunningServerDisplay);
         }
+        await RefreshRoutingsMenu();
     }
 
     private string GetRunningServerToolTipText(string serverInfo)
@@ -348,31 +420,115 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     public async Task RefreshRoutingsMenu()
     {
-        var routings = await ConfigDbQuery.RoutingItems();
+        // Serialize refreshes: a profile switch can issue this twice, and the
+        // older DB query must not overwrite the newer selector state.
+        await _routingRefreshLock.WaitAsync();
+        try
+        {
+            var profile = await ConfigTextHandler.GetDefaultServer();
+            var managed = profile?.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+            if (managed)
+            {
+                _config.V2FlashLItem ??= new();
+                var mode = _config.V2FlashLItem.RoutingMode?.ToLowerInvariant();
+                var global = new RoutingItem
+                {
+                    Id = V2FlashLRoutingGlobalId,
+                    Remarks = "Global",
+                    IsActive = mode == "global",
+                    RuleNum = 0,
+                };
+                var rules = new RoutingItem
+                {
+                    Id = V2FlashLRoutingRulesId,
+                    Remarks = "Rules",
+                    IsActive = mode != "global",
+                    RuleNum = 1,
+                };
+                _updatingRoutings = true;
+                try
+                {
+                    RoutingItems.ReplaceRange([global, rules]);
+                    SelectedRouting = global.IsActive ? global : rules;
+                }
+                finally
+                {
+                    _updatingRoutings = false;
+                }
+                return;
+            }
 
-        RoutingItems.ReplaceRange(routings);
-
-        SelectedRouting = routings.FirstOrDefault(t => t.IsActive == true);
+            var routings = await ConfigDbQuery.RoutingItems();
+            _updatingRoutings = true;
+            try
+            {
+                RoutingItems.ReplaceRange(routings);
+                SelectedRouting = routings.FirstOrDefault(t => t.IsActive == true);
+            }
+            finally
+            {
+                _updatingRoutings = false;
+            }
+        }
+        finally
+        {
+            _routingRefreshLock.Release();
+        }
     }
 
-    private async Task RoutingSelectedChangedAsync()
+    private async Task RoutingSelectedChangedAsync(RoutingItem selected)
     {
-        if (SelectedRouting == null)
+        if (_updatingRoutings || selected == null)
         {
             return;
         }
 
-        var item = await ConfigDbQuery.GetRoutingItem(SelectedRouting?.Id);
-        if (item is null)
+        await _routingChangeLock.WaitAsync();
+        try
         {
-            return;
-        }
+            if (selected.Id is V2FlashLRoutingGlobalId or V2FlashLRoutingRulesId)
+            {
+                var mode = selected.Id == V2FlashLRoutingGlobalId ? "global" : "rule";
+                _config.V2FlashLItem ??= new();
+                if (!string.Equals(_config.V2FlashLItem.RoutingMode, mode, StringComparison.OrdinalIgnoreCase))
+                {
+                    var previous = _config.V2FlashLItem.RoutingMode;
+                    _config.V2FlashLItem.RoutingMode = mode;
+                    if (await ConfigTextHandler.SaveConfig() != 0)
+                    {
+                        _config.V2FlashLItem.RoutingMode = previous;
+                        if (ReferenceEquals(SelectedRouting, selected))
+                        {
+                            await RefreshRoutingsMenu();
+                        }
+                        NoticeManager.Instance.SendMessageEx("Не удалось сохранить режим маршрутизации.");
+                        return;
+                    }
+                    NoticeManager.Instance.SendMessageEx(mode == "global"
+                        ? "v2FlashL: Global — весь трафик через Xray."
+                        : "v2FlashL: Rules — правила из подписки.");
+                    ReloadRequested.Publish();
+                    await DispatcherRefreshIconInteraction.HandleSafe(RxVoid.Default);
+                }
+                return;
+            }
 
-        if (await ConfigDbHandler.SetDefaultRouting(item) == 0)
+            var item = await ConfigDbQuery.GetRoutingItem(selected.Id);
+            if (item is null)
+            {
+                return;
+            }
+
+            if (await ConfigDbHandler.SetDefaultRouting(item) == 0)
+            {
+                NoticeManager.Instance.SendMessageEx(ResUI.TipChangeRouting);
+                ReloadRequested.Publish();
+                await DispatcherRefreshIconInteraction.HandleSafe(RxVoid.Default);
+            }
+        }
+        finally
         {
-            NoticeManager.Instance.SendMessageEx(ResUI.TipChangeRouting);
-            ReloadRequested.Publish();
-            await DispatcherRefreshIconInteraction.HandleSafe(RxVoid.Default);
+            _routingChangeLock.Release();
         }
     }
 
@@ -387,35 +543,63 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     private async Task DoEnableTun()
     {
-        if (_config.TunModeItem.EnableTun == EnableTun)
+        if (_tunToggleBusy || _config.TunModeItem.EnableTun == EnableTun)
         {
             return;
         }
-
-        _config.TunModeItem.EnableTun = EnableTun;
-
-        if (EnableTun && AllowEnableTun() == false)
+        _tunToggleBusy = true;
+        try
         {
-            // When running as a non-administrator, reboot to administrator mode
-            if (Utils.IsWindows())
+            if (!EnableTun)
             {
+                // TUN off is the main "stop VPN" action: traffic goes directly
+                // through the user's network. Ask for confirmation if enabled.
+                if (_config.V2FlashLItem?.ConfirmTunDisable != false)
+                {
+                    var confirmed = await ShowYesNoInteraction.HandleSafe(
+                        "Отключить TUN и остановить VPN? Трафик пойдёт напрямую через сеть пользователя.");
+                    if (!confirmed)
+                    {
+                        EnableTun = true;
+                        return;
+                    }
+                }
                 _config.TunModeItem.EnableTun = false;
-                await AppManager.Instance.RebootAsAdmin();
+                await ConfigTextHandler.SaveConfig();
+                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                await CoreManager.Instance.CoreStop();
+                NoticeManager.Instance.SendMessageEx("TUN отключён. VPN остановлен, трафик идёт напрямую.");
                 return;
             }
-            else
+
+            if (!AllowEnableTun())
             {
+                if (Utils.IsWindows())
+                {
+                    EnableTun = false;
+                    await AppManager.Instance.RebootAsAdmin();
+                    return;
+                }
+
                 var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
                 if (password.IsNullOrEmpty())
                 {
+                    EnableTun = false;
                     _config.TunModeItem.EnableTun = false;
                     return;
                 }
             }
-        }
 
-        await ConfigTextHandler.SaveConfig();
-        ReloadRequested.Publish();
+            _config.TunModeItem.EnableTun = true;
+            await ConfigTextHandler.SaveConfig();
+            ReloadRequested.Publish();
+            NoticeManager.Instance.SendMessageEx("TUN включён. VPN запускается.");
+        }
+        finally
+        {
+            _tunToggleBusy = false;
+            RefreshHealth();
+        }
     }
 
     private bool AllowEnableTun()
@@ -426,13 +610,112 @@ public partial class StatusBarViewModel : MyReactiveObject
         }
         else if (Utils.IsLinux())
         {
-            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
+            return Environment.IsPrivilegedProcess || AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
         }
         else if (Utils.IsMacOS())
         {
-            return AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
+            return Environment.IsPrivilegedProcess || AppManager.Instance.LinuxSudoPwd.IsNotEmpty();
         }
         return false;
+    }
+
+    public void MarkTunPreflightReady()
+    {
+        // Only mark that UAC/sudo can now be requested. Do not enable TUN on
+        // application startup; the user starts a profile explicitly.
+        TunPreflightReady = true;
+    }
+
+    public async Task EnsureTunPrivilegesAsync(bool publishReload = true)
+    {
+        if (!TunPreflightReady || !V2FlashLHost.Current.IsTunOnlyMode || _config.TunModeItem.EnableTun || _tunPreflightRunning)
+        {
+            return;
+        }
+        _tunPreflightRunning = true;
+        try
+        {
+            if (!AllowEnableTun())
+            {
+                if (Utils.IsWindows())
+                {
+                    await AppManager.Instance.RebootAsAdmin();
+                    return;
+                }
+
+                var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
+                if (password.IsNullOrEmpty())
+                {
+                    NoticeManager.Instance.SendMessageEx("TUN требует прав администратора. Запустите приложение с правами или введите пароль sudo.");
+                    return;
+                }
+            }
+
+            _config.TunModeItem.EnableTun = true;
+            EnableTun = true;
+            await ConfigTextHandler.SaveConfig();
+            if (publishReload)
+            {
+                ReloadRequested.Publish();
+            }
+            NoticeManager.Instance.SendMessageEx("TUN включён. v2FlashL работает только в режиме TUN.");
+        }
+        finally
+        {
+            _tunPreflightRunning = false;
+        }
+    }
+
+    public void RefreshHealth()
+    {
+        var host = V2FlashLHost.Current;
+        var guardStatus = host.EgressGuardStatus;
+        if (host.IsHardKillSwitchArmed)
+        {
+            HealthText = "⛔ Проблема: сеть заблокирована Kill Switch";
+            HealthTooltip = "Снимите Kill Switch переключателем/кнопкой в настройках";
+        }
+        else if (guardStatus != null && (guardStatus.Contains("error", StringComparison.OrdinalIgnoreCase)
+                     || guardStatus.Contains("disarm", StringComparison.OrdinalIgnoreCase)))
+        {
+            HealthText = "⚠️ Проблема в Kill Switch";
+            HealthTooltip = "Проверьте настройки Kill Switch.";
+        }
+        else if (!EnableTun)
+        {
+            HealthText = "ℹ️ VPN выключен (TUN OFF)";
+            HealthTooltip = "Включите TUN, чтобы использовать VPN.";
+        }
+        else if (!CoreManager.Instance.IsManagedCoreRunning && AppManager.Instance.RunningCoreType == default)
+        {
+            HealthText = "⚠️ TUN включён, но VPN не запущен";
+            HealthTooltip = "Выберите и запустите профиль или выключите TUN.";
+        }
+        else
+        {
+            HealthText = "✅ Клиент работает правильно";
+            HealthTooltip = "Клиент работает.";
+        }
+    }
+
+    public void RefreshKillSwitchStatus()
+    {
+        var hardArmed = V2FlashLHost.Current.IsHardKillSwitchArmed;
+        var hardConfigured = _config.V2FlashLItem?.KillSwitchHard == true;
+        KillSwitchText = KillSwitchOn
+            ? (hardArmed ? "Kill Switch: ON (hard, блокирует)" : hardConfigured ? "Kill Switch: ON (hard)" : "Kill Switch: ON (soft)")
+            : "Kill Switch: OFF";
+    }
+
+    private async Task ExportDiagnosticLog()
+    {
+        var result = await V2FlashLHost.Current.ExportDiagnosticLogAsync();
+        if (result.Success && result.Data is string path)
+        {
+            NoticeManager.Instance.SendMessageEx($"Диагностический лог: {path}");
+            return;
+        }
+        NoticeManager.Instance.SendMessageEx(result.Msg ?? "Не удалось создать диагностический лог.");
     }
 
     #endregion System proxy and Routings

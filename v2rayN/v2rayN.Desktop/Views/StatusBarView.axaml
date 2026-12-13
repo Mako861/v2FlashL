@@ -55,6 +55,7 @@
                 <ComboBox
                     x:Name="cmbSystemProxy"
                     Width="160"
+                    IsVisible="False"
                     Margin="{StaticResource MarginLr8}"
                     ToolTip.Tip="{x:Static resx:ResUI.menuSystemproxy}">
                     <ComboBoxItem Content="{x:Static resx:ResUI.menuSystemProxyClear}" />
@@ -72,11 +73,32 @@
                     ToolTip.Tip="{x:Static resx:ResUI.menuRouting}" />
             </StackPanel>
 
-            <StackPanel Margin="{StaticResource MarginLr8}" VerticalAlignment="Center">
+            <StackPanel
+                Margin="{StaticResource MarginLr8}"
+                VerticalAlignment="Center"
+                DockPanel.Dock="Left"
+                Orientation="Horizontal"
+                Spacing="6">
+                <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
+                <ToggleSwitch
+                    x:Name="btnKillSwitch"
+                    VerticalAlignment="Center"
+                    IsCheckedChanged="KillSwitch_Toggled"
+                    ToolTip.Tip="{Binding KillSwitchTooltip}" />
+            </StackPanel>
+
+            <StackPanel Margin="{StaticResource MarginLr8}" VerticalAlignment="Center" DockPanel.Dock="Left">
                 <TextBlock x:Name="txtRunningServerDisplay" />
                 <Border Margin="1" />
                 <TextBlock x:Name="txtRunningInfoDisplay" />
             </StackPanel>
+            <TextBlock
+                x:Name="txtHealth"
+                Margin="{StaticResource MarginLr8}"
+                VerticalAlignment="Center"
+                DockPanel.Dock="Left"
+                Text="{Binding HealthText}"
+                ToolTip.Tip="{Binding HealthTooltip}" />
         </DockPanel>
     </Grid>
 </UserControl>

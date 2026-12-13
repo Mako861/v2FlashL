@@ -1,3 +1,5 @@
+using ServiceLib.V2FlashL;
+
 namespace ServiceLib.ViewModels;
 
 public partial class MainWindowViewModel : MyReactiveObject
@@ -341,7 +343,7 @@ public partial class MainWindowViewModel : MyReactiveObject
         }
         await RefreshServersDispatcherAsync();
 
-        await Reload();
+        await Reload(true);
     }
 
     #endregion Init
@@ -656,7 +658,7 @@ public partial class MainWindowViewModel : MyReactiveObject
     private bool _hasNextReloadJob = false;
     private readonly SemaphoreSlim _reloadSemaphore = new(1, 1);
 
-    public async Task Reload()
+    public async Task Reload(bool isStartup = false)
     {
         //If there are unfinished reload job, marked with next job.
         if (!await _reloadSemaphore.WaitAsync(0))
@@ -685,21 +687,49 @@ public partial class MainWindowViewModel : MyReactiveObject
             var profileItem = await ConfigTextHandler.GetDefaultServer();
             if (profileItem == null)
             {
-                NoticeManager.Instance.Enqueue(ResUI.CheckServerSettings);
+                NoticeManager.Instance.Enqueue("Активный профиль не выбран. Выберите профиль и нажмите Reload.");
                 return;
             }
+
+            var managedProfile = profileItem.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+            if (managedProfile && isStartup)
+            {
+                // TUN is intentionally off at startup. Do not auto-start a
+                // managed profile and do not show a misleading configuration
+                // error; the user starts it explicitly.
+                NoticeManager.Instance.SendMessageEx("TUN выключен. Запустите v2FlashL-профиль или включите TUN.");
+                return;
+            }
+            if (managedProfile && !_config.TunModeItem.EnableTun)
+            {
+                await StatusBarViewModel.Instance.EnsureTunPrivilegesAsync(false);
+                if (!_config.TunModeItem.EnableTun)
+                {
+                    return;
+                }
+            }
+
             var allResult = await CoreConfigContextBuilder.BuildAll(_config, profileItem);
             if (NoticeManager.Instance.NotifyValidatorResult(allResult.CombinedValidatorResult) && !allResult.Success)
             {
                 return;
             }
 
-            await Task.Run(async () =>
+            var coreStarted = await Task.Run(async () =>
             {
-                await LoadCore(allResult.MainResult.Context, allResult.PreSocksResult?.Context);
+                var ok = await LoadCore(allResult.MainResult.Context, allResult.PreSocksResult?.Context);
+                if (!ok)
+                {
+                    return false;
+                }
                 await SysProxyHandler.UpdateSysProxy(_config, false);
                 await Task.Delay(1000);
+                return true;
             });
+            if (!coreStarted)
+            {
+                return;
+            }
             RxSchedulers.MainThreadScheduler.Schedule(async () =>
             {
                 var result = await StatusBarViewModel.TestServerAvailability();
@@ -763,9 +793,9 @@ public partial class MainWindowViewModel : MyReactiveObject
         RxSchedulers.MainThreadScheduler.Schedule(() => BlReloadEnabled = enabled);
     }
 
-    private async Task LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext)
+    private async Task<bool> LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext)
     {
-        await CoreManager.Instance.LoadCore(mainContext, preContext);
+        return await CoreManager.Instance.LoadCore(mainContext, preContext);
     }
 
     #endregion core job

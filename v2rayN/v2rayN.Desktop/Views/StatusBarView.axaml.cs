@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using DialogHostAvalonia;
 using v2rayN.Desktop.Common;
 
@@ -6,6 +7,12 @@ namespace v2rayN.Desktop.Views;
 public partial class StatusBarView : ReactiveUserControl<StatusBarViewModel>
 {
     private static Config _config;
+    private bool _updatingKillSwitch;
+
+    private sealed class TimerStopDisposable(DispatcherTimer timer) : IDisposable
+    {
+        public void Dispose() => timer.Stop();
+    }
 
     public StatusBarView()
     {
@@ -18,6 +25,17 @@ public partial class StatusBarView : ReactiveUserControl<StatusBarViewModel>
 
         this.WhenActivated(disposables =>
         {
+            StatusBarViewModel.Instance.WhenAnyValue(x => x.KillSwitchOn)
+                .ObserveOn(RxSchedulers.MainThreadScheduler)
+                .Subscribe(_ => UpdateKillSwitchButton())
+                .DisposeWith(disposables);
+
+            var healthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            healthTimer.Tick += (_, _) => ViewModel?.RefreshHealth();
+            healthTimer.Start();
+            new TimerStopDisposable(healthTimer).DisposeWith(disposables);
+            ViewModel?.RefreshHealth();
+
             //status bar
             this.OneWayBind(ViewModel, vm => vm.InboundDisplay, v => v.txtInboundDisplay.Text).DisposeWith(disposables);
             this.OneWayBind(ViewModel, vm => vm.InboundLanDisplay, v => v.txtInboundLanDisplay.Text).DisposeWith(disposables);
@@ -43,11 +61,21 @@ public partial class StatusBarView : ReactiveUserControl<StatusBarViewModel>
                 interaction.SetOutput(result);
             }).DisposeWith(disposables);
 
+            ViewModel.ShowYesNoInteraction.RegisterHandler(async interaction =>
+            {
+                var result = await UI.ShowYesNo(interaction.Input);
+                interaction.SetOutput(result == ButtonResult.Yes);
+            }).DisposeWith(disposables);
+
             ViewModel.DispatcherRefreshIconInteraction.RegisterHandler(interaction =>
             {
                 Dispatcher.UIThread.Post(RefreshIcon, DispatcherPriority.Default);
                 interaction.SetOutput(RxVoid.Default);
             }).DisposeWith(disposables);
+
+            // PasswordInputInteraction is registered above; only now can we ask
+            // for UAC/sudo without silently failing the TUN start.
+            ViewModel.MarkTunPreflightReady();
         });
 
         //spEnableTun.IsVisible = (Utils.IsWindows() || AppHandler.Instance.IsAdministrator);
@@ -59,6 +87,29 @@ public partial class StatusBarView : ReactiveUserControl<StatusBarViewModel>
 
         // Because this view has not yet been initialized when DispatcherRefreshIconInteraction is first called.
         RefreshIcon();
+    }
+
+    private void KillSwitch_Toggled(object? sender, RoutedEventArgs e)
+    {
+        if (_updatingKillSwitch || (btnKillSwitch.IsChecked == true) == StatusBarViewModel.Instance.KillSwitchOn)
+        {
+            return;
+        }
+        _ = StatusBarViewModel.Instance.ToggleKillSwitchCmd.Execute()
+            .Subscribe(_ => UpdateKillSwitchButton());
+    }
+
+    private void UpdateKillSwitchButton()
+    {
+        _updatingKillSwitch = true;
+        try
+        {
+            btnKillSwitch.IsChecked = StatusBarViewModel.Instance.KillSwitchOn;
+        }
+        finally
+        {
+            _updatingKillSwitch = false;
+        }
     }
 
     private void RefreshIcon()
@@ -92,4 +143,6 @@ public partial class StatusBarView : ReactiveUserControl<StatusBarViewModel>
     {
         ViewModel?.TestServerAvailability();
     }
+
+
 }

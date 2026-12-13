@@ -37,6 +37,15 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         menuBackupAndRestore.Click += MenuBackupAndRestore_Click;
         menuSubscriptionWorkflow.Click += MenuSubscriptionWorkflow_Click;
         menuClose.Click += MenuClose_Click;
+        menuV2FlashLRules.Click += MenuV2FlashLRules_Click;
+        menuV2FlashLOnboarding.Click += async (_, _) =>
+            await new V2FlashLDocWindow(V2FlashLDocs.SubscriptionTitle, V2FlashLDocs.SubscriptionBody).ShowDialog(this);
+        menuV2FlashLKillSwitchHelp.Click += async (_, _) =>
+            await new V2FlashLDocWindow(V2FlashLDocs.KillSwitchTitle, V2FlashLDocs.KillSwitchBody).ShowDialog(this);
+        menuV2FlashLRulesHelp.Click += async (_, _) =>
+            await new V2FlashLUserRulesWindow().ShowDialog(this);
+        menuV2FlashLDiagnosticLog.Click += MenuV2FlashLDiagnosticLog_Click;
+        menuV2FlashLVpnDiagnostics.Click += MenuV2FlashLVpnDiagnostics_Click;
 
         conTheme.Content ??= new ThemeSettingView();
 
@@ -195,7 +204,7 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
             case EGlobalHotkey.SystemProxySet:
             case EGlobalHotkey.SystemProxyUnchanged:
             case EGlobalHotkey.SystemProxyPac:
-                AppEvents.SysProxyChangeRequested.Publish((ESysProxyType)((int)e - 1));
+                // Ignore legacy system proxy hotkeys.
                 break;
         }
     }
@@ -627,4 +636,29 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     }
 
     #endregion UI
+
+    private async void MenuV2FlashLRules_Click(object? sender, RoutedEventArgs e)
+    {
+        var window = new V2FlashLUserRulesWindow();
+        await window.ShowDialog(this);
+    }
+
+    private void MenuV2FlashLDiagnosticLog_Click(object? sender, RoutedEventArgs e)
+    {
+        _ = StatusBarViewModel.Instance.ExportDiagnosticLogCmd.Execute().Subscribe(_ => { });
+    }
+
+    private async void MenuV2FlashLVpnDiagnostics_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await VpnDiagnosticsRunner.RunAsync();
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog($"VpnDiagnostics: {ex.GetType().Name}");
+            NoticeManager.Instance.SendMessageEx("Ошибка запуска диагностики VPN.");
+        }
+    }
+
 }

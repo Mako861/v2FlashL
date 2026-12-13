@@ -94,14 +94,28 @@
                         <MenuItem x:Name="menuOpenTheFileLocation" Header="{x:Static resx:ResUI.menuOpenTheFileLocation}" />
                     </MenuItem>
 
+                    <MenuItem x:Name="menuV2FlashL" Header="v2FlashL">
+                        <MenuItem x:Name="menuV2FlashLRules" Header="Rules" />
+                        <Separator />
+                        <MenuItem x:Name="menuV2FlashLDiagnosticLog" Header="Diagnostic log" />
+                        <MenuItem
+                            x:Name="menuV2FlashLVpnDiagnostics"
+                            Header="VPN diagnostics (Windows)"
+                            IsVisible="{Binding BlIsWindows}" />
+                    </MenuItem>
+
                     <MenuItem x:Name="menuHelp" Header="{x:Static resx:ResUI.menuHelp}">
                         <MenuItem x:Name="menuCheckUpdate" Header="{x:Static resx:ResUI.menuCheckUpdate}" />
+                        <Separator />
+                        <MenuItem x:Name="menuV2FlashLOnboarding" Header="Как импортировать подписку" />
+                        <MenuItem x:Name="menuV2FlashLKillSwitchHelp" Header="Kill Switch — справка" />
+                        <MenuItem x:Name="menuV2FlashLRulesHelp" Header="Редактор правил" />
                         <Separator />
                     </MenuItem>
 
                     <MenuItem x:Name="menuReload" Header="{x:Static resx:ResUI.menuReload}" />
 
-                    <MenuItem x:Name="menuPromotion" Header="{x:Static resx:ResUI.menuPromotion}" />
+                    <MenuItem x:Name="menuPromotion" Header="{x:Static resx:ResUI.menuPromotion}" IsVisible="False" />
 
                     <MenuItem x:Name="menuClose" Header="{x:Static resx:ResUI.menuExit}" />
                 </Menu>
