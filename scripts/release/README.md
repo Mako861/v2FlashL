@@ -8,16 +8,9 @@
 
 ```powershell
 git --no-pager status --short --branch --untracked-files=all
-git var GIT_AUTHOR_IDENT
 ```
 
-Для выпуска работайте на `master`. Если Git не знает автора, настройте его один раз в этом репозитории:
-
-```powershell
-git config --local user.name (Read-Host 'Имя автора Git')
-git config --local user.email (Read-Host 'Email автора Git')
-git var GIT_AUTHOR_IDENT
-```
+Автора Git настраивать не нужно: коммиты и теги делает Windows, где уже настроены аккаунт и авторизация. Контейнер ничего не коммитит.
 
 Для нового выпуска поднимите [версию проекта](../../v2rayN/Directory.Build.props) и согласуйте [отображаемую версию](../../v2rayN/ServiceLib/V2FlashL/V2FlashLConstants.cs). Например: `8.0.5.3` и `8.0.5-03`. Старый тег не переиспользуйте.
 

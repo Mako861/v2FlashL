@@ -9,7 +9,19 @@ namespace V2FlashL.Tests;
 
 public class CoreTests
 {
-    private static string SamplePath => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../artifacts/configs/Test_12.12.2026_15.33.02.json"));
+    // Synthetic subscription fixtures; tests must not use a local export or real account data.
+    private const string SamplePayload = """
+        [
+          {
+            "remarks": "🇩🇪 Synthetic VLESS profile",
+            "inbounds": [{"protocol":"tun"}],
+            "outbounds": [{"tag":"proxy","protocol":"vless"},{"tag":"direct","protocol":"freedom"}],
+            "routing": {"rules":[{"type":"field","domain":["geosite:private"],"outboundTag":"direct"}]}
+          },
+          {"remarks":"Synthetic Hysteria profile","outbounds":[{"tag":"proxy","protocol":"hysteria"}]},
+          {"remarks":"Synthetic Shadowsocks profile","outbounds":[{"tag":"proxy","protocol":"shadowsocks"}]}
+        ]
+        """;
 
     [Test]
     [NotInParallel]
@@ -61,9 +73,9 @@ public class CoreTests
     [Test]
     public async Task ParseSample()
     {
-        var items = XrayPayloadParser.Parse(await File.ReadAllTextAsync(SamplePath));
-        await Assert.That(items).Count().IsEqualTo(29);
-        await Assert.That(items[0].Remarks).IsEqualTo("🇩🇪🦖Германия №1-Reality");
+        var items = XrayPayloadParser.Parse(SamplePayload);
+        await Assert.That(items).Count().IsEqualTo(3);
+        await Assert.That(items[0].Remarks).IsEqualTo("🇩🇪 Synthetic VLESS profile");
         await Assert.That(items[0].MainOutboundTag).IsEqualTo("proxy");
         await Assert.That(items.Select(x => x.MainOutboundProtocol).Distinct()).Contains("vless");
         await Assert.That(items.Select(x => x.MainOutboundProtocol).Distinct()).Contains("hysteria");
@@ -73,7 +85,7 @@ public class CoreTests
     [Test]
     public async Task AdaptFirstItemWithoutMutatingSource()
     {
-        var item = XrayPayloadParser.Parse(await File.ReadAllTextAsync(SamplePath))[0];
+        var item = XrayPayloadParser.Parse(SamplePayload)[0];
         var before = item.Source.ToJsonString();
         var adapted = XrayConfigAdapter.Adapt(item.Source, Options(item.SourceHash));
         var inbounds = adapted.Config["inbounds"]!.AsArray();
@@ -91,7 +103,7 @@ public class CoreTests
     [Test]
     public async Task GenerateValidMihomoYaml()
     {
-        var item = XrayPayloadParser.Parse(await File.ReadAllTextAsync(SamplePath))[0];
+        var item = XrayPayloadParser.Parse(SamplePayload)[0];
         var adapted = XrayConfigAdapter.Adapt(item.Source, Options(item.SourceHash));
         var converted = XrayRuleConverter.Convert(item.Source["routing"]!["rules"]!.AsArray(), "proxy", MihomoConfigGenerator.ProxyName);
         var yaml = MihomoConfigGenerator.Generate(new(adapted.Plan, converted, [new("DOMAIN", "example.test", "DIRECT")], ServerDomainsOrIps: ["server.example", "203.0.113.1"]));
@@ -136,7 +148,7 @@ public class CoreTests
     [Test]
     public async Task AdaptHysteriaItem()
     {
-        var item = XrayPayloadParser.Parse(await File.ReadAllTextAsync(SamplePath))[3];
+        var item = XrayPayloadParser.Parse(SamplePayload).Single(x => x.MainOutboundProtocol == "hysteria");
         await Assert.That(item.MainOutboundProtocol).IsEqualTo("hysteria");
         var adapted = XrayConfigAdapter.Adapt(item.Source, Options(item.SourceHash));
         await Assert.That(adapted.Plan.MainProtocol).IsEqualTo("hysteria");
@@ -207,7 +219,7 @@ public class CoreTests
         var executable = OperatingSystem.IsWindows() ? "mihomo.exe" : "mihomo";
         var binary = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../../_ai_tmp/bin", executable));
         Skip.When(!File.Exists(binary), "Mihomo validation binary not installed.");
-        var item = XrayPayloadParser.Parse(await File.ReadAllTextAsync(SamplePath))[0];
+        var item = XrayPayloadParser.Parse(SamplePayload)[0];
         var adapted = XrayConfigAdapter.Adapt(item.Source, Options(item.SourceHash));
         var routing = item.Source["routing"]!["rules"]!.DeepClone().AsArray();
         routing.Insert(0, JsonNode.Parse("""{"ip":["203.0.113.15","2001:db8::15"],"outboundTag":"proxy"}"""));
