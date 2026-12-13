@@ -8,5 +8,6 @@ public enum ETheme
     Aquatic,
     Desert,
     Dusk,
-    NightSky
+    NightSky,
+    V2FlashL
 }

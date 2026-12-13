@@ -1,4 +1,7 @@
+using ServiceLib.V2FlashL;
+using V2FlashL.Integration;
 using v2rayN.Desktop.Common;
+using v2rayN.Desktop.ViewModels;
 using v2rayN.Desktop.Views;
 
 namespace v2rayN.Desktop;
@@ -24,13 +27,33 @@ public partial class App : Application
             if (!Design.IsDesignMode)
             {
                 AppManager.Instance.InitComponents();
+                V2FlashLTheme.Apply(ConfigTextHandler.Config.UiItem.CurrentTheme);
+                V2FlashLHost.Current = new V2FlashLHostImpl();
+                _ = V2FlashLHost.Current.RecoverEgressGuardAsync();
+                V2FlashLHostImpl.DialogHandler = async urls =>
+                {
+                    var viewModel = new SubscriptionModeViewModel(urls);
+                    var ok = await AppManager.Instance.WindowDialog.ShowDialogAsync(viewModel);
+                    return ok == true ? viewModel.SelectedMode : null;
+                };
                 DataContext = StatusBarViewModel.Instance;
             }
 
-            var mainWindowViewModel = new MainWindowViewModel();
-            var mainWindow = (MainWindow)viewLocator.Build(mainWindowViewModel);
-            mainWindow.ViewModel = mainWindowViewModel;
-            desktop.MainWindow = mainWindow;
+            if (!Design.IsDesignMode && ConfigTextHandler.Config.UiItem.CurrentLanguage.IsNullOrEmpty())
+            {
+                var languageWindow = new FirstRunLanguageWindow();
+                desktop.MainWindow = languageWindow;
+                desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                languageWindow.Closed += (_, _) =>
+                {
+                    RefreshTrayMenu();
+                    ShowKillSwitchIntroThenMain(viewLocator, desktop);
+                };
+            }
+            else
+            {
+                ShowKillSwitchIntroThenMain(viewLocator, desktop);
+            }
 
             if (OperatingSystem.IsMacOS())
             {
@@ -39,6 +62,85 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    // The tray menu is created with App.axaml before the first-run language is
+    // chosen; x:Static headers were already resolved with the old culture.
+    // Update them after the language window closes. Order matches App.axaml:
+    // 0 show, 1 show/hide, 2 kill switch, 3 sep, 4 diagnostics, 5 sep,
+    // 6 add server, 7 sub update, 8 sep, 9 exit.
+    internal void RefreshTrayMenu()
+    {
+        var icons = TrayIcon.GetIcons(this);
+        var menu = icons?.FirstOrDefault()?.Menu;
+        if (menu is null)
+        {
+            return;
+        }
+        var items = menu.Items.OfType<NativeMenuItem>().ToList();
+        if (items.Count < 10)
+        {
+            return;
+        }
+        items[0].Header = ResUI.TbDisplayGUI;
+        items[1].Header = ResUI.menuShowOrHideMainWindow;
+        items[4].Header = Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName == "ru"
+            ? "Собрать диагностический лог"
+            : "Collect diagnostic log";
+        items[6].Header = ResUI.menuAddServerViaClipboard;
+        items[7].Header = ResUI.menuSubUpdate;
+        items[9].Header = ResUI.menuExit;
+    }
+
+    private static void ShowKillSwitchIntroThenMain(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (ConfigTextHandler.Config.V2FlashLItem?.HardKillSwitchIntroShown == true)
+        {
+            ShowOnboardingThenMain(viewLocator, desktop);
+            return;
+        }
+
+        var intro = new HardKillSwitchIntroWindow();
+        desktop.MainWindow = intro;
+        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        intro.Closed += (_, _) =>
+        {
+            (Current as App)?.RefreshTrayMenu();
+            ShowOnboardingThenMain(viewLocator, desktop);
+        };
+        intro.Show();
+    }
+
+    private static void ShowOnboardingThenMain(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (ConfigTextHandler.Config.V2FlashLItem?.OnboardingShown == true)
+        {
+            CreateMainWindow(viewLocator, desktop);
+            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+            return;
+        }
+
+        var docs = new V2FlashLDocWindow(
+            V2FlashLDocs.SubscriptionTitle,
+            V2FlashLDocs.SubscriptionBody,
+            markOnboardingShown: true);
+        desktop.MainWindow = docs;
+        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        docs.Closed += (_, _) =>
+        {
+            CreateMainWindow(viewLocator, desktop);
+            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+        };
+        docs.Show();
+    }
+
+    private static void CreateMainWindow(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var mainWindowViewModel = new MainWindowViewModel();
+        var mainWindow = (MainWindow)viewLocator.Build(mainWindowViewModel);
+        mainWindow.ViewModel = mainWindowViewModel;
+        desktop.MainWindow = mainWindow;
+        mainWindow.Show();
     }
 
     #region MacOS Activation
@@ -161,6 +263,11 @@ public partial class App : Application
 
     private async void MenuExit_Click(object? sender, EventArgs e)
     {
+        if (V2FlashLHost.Current.IsHardKillSwitchArmed)
+        {
+            NoticeManager.Instance.SendMessageEx("Kill Switch снимается. После закрытия v2FlashL трафик пойдёт через сеть пользователя.");
+            await V2FlashLHost.Current.OnAppClosingAsync();
+        }
         await AppManager.Instance.AppExitAsync(false);
         AppManager.Instance.Shutdown(true);
     }

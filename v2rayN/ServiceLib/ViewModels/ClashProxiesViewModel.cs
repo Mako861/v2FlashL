@@ -4,6 +4,7 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 {
     private const int _delayTimeout = 99999999;
     private ClashItem _clashItem = new();
+    private bool _updatingRuleMode;
 
     public ClashProxiesViewModel()
     {
@@ -33,6 +34,8 @@ public partial class ClashProxiesViewModel : MyReactiveObject
         AutoRefresh = _config.ClashUIItem.ProxiesAutoRefresh;
         SortingSelected = _config.ClashUIItem.ProxiesSorting;
         RuleModeSelected = nameof(ERuleMode.Rule);
+        BlShowRuleMode = false;
+        _ = UpdateModeVisibilityAsync();
 
         #region WhenAnyValue && ReactiveCommand
 
@@ -43,7 +46,14 @@ public partial class ClashProxiesViewModel : MyReactiveObject
         this.WhenAnyValue(x => x.RuleModeSelected)
             .Where(y => !string.IsNullOrEmpty(y))
             .Skip(1)
-            .SubscribeAsync(async x => await SetRuleMode(x));
+            .SubscribeAsync(async x =>
+            {
+                if (_updatingRuleMode)
+                {
+                    return;
+                }
+                await SetRuleMode(x);
+            });
 
         this.WhenAnyValue(x => x.SortingSelected)
             .Where(y => y >= 0)
@@ -81,6 +91,8 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 
     [Reactive] public partial string RuleModeSelected { get; set; }
 
+    [Reactive] public partial bool BlShowRuleMode { get; set; }
+
     [Reactive] public partial int SortingSelected { get; set; }
 
     [Reactive] public partial bool AutoRefresh { get; set; }
@@ -97,6 +109,7 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 
     public async Task ProxiesReload()
     {
+        await UpdateModeVisibilityAsync();
         await GetClashProxies();
         await GetClashModes();
     }
@@ -146,11 +159,23 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 
     private async Task SetRuleMode(string mode)
     {
+        if (!BlShowRuleMode)
+        {
+            return;
+        }
         await ClashApiManager.Instance.UpdateClashMode(mode);
+    }
+
+    private async Task UpdateModeVisibilityAsync()
+    {
+        var profile = await ConfigTextHandler.GetDefaultServer();
+        var show = profile?.PreSocksPort != V2FlashLConstants.PreSocksSentinel;
+        RxSchedulers.MainThreadScheduler.Schedule(() => BlShowRuleMode = show);
     }
 
     private async Task GetClashProxies()
     {
+        await UpdateModeVisibilityAsync();
         var ret = await ClashApiManager.Instance.GetProxies();
         if (ret?.IsEmpty() != false)
         {
@@ -342,7 +367,15 @@ public partial class ClashProxiesViewModel : MyReactiveObject
         {
             return;
         }
-        RuleModeSelected = currentMode;
+        _updatingRuleMode = true;
+        try
+        {
+            RuleModeSelected = currentMode;
+        }
+        finally
+        {
+            _updatingRuleMode = false;
+        }
     }
 
     private async Task TestProxyDelay(string name)

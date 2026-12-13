@@ -72,9 +72,9 @@
                         Grid.Column="0"
                         Margin="{StaticResource Margin4}"
                         VerticalAlignment="Center"
-                        Text="{x:Static resx:ResUI.TbClearSystemProxy}" />
+                        Text="{x:Static resx:ResUI.TbClearSystemProxy}" IsVisible="False" />
                     <TextBox
-                        x:Name="txtGlobalHotkey1"
+                        x:Name="txtGlobalHotkey1" IsVisible="False"
                         Grid.Row="2"
                         Grid.Column="1"
                         Margin="{StaticResource Margin4}"
@@ -86,9 +86,9 @@
                         Grid.Column="0"
                         Margin="{StaticResource Margin4}"
                         VerticalAlignment="Center"
-                        Text="{x:Static resx:ResUI.TbSetSystemProxy}" />
+                        Text="{x:Static resx:ResUI.TbSetSystemProxy}" IsVisible="False" />
                     <TextBox
-                        x:Name="txtGlobalHotkey2"
+                        x:Name="txtGlobalHotkey2" IsVisible="False"
                         Grid.Row="3"
                         Grid.Column="1"
                         Margin="{StaticResource Margin4}"
@@ -99,9 +99,9 @@
                         Grid.Column="0"
                         Margin="{StaticResource Margin4}"
                         VerticalAlignment="Center"
-                        Text="{x:Static resx:ResUI.TbNotChangeSystemProxy}" />
+                        Text="{x:Static resx:ResUI.TbNotChangeSystemProxy}" IsVisible="False" />
                     <TextBox
-                        x:Name="txtGlobalHotkey3"
+                        x:Name="txtGlobalHotkey3" IsVisible="False"
                         Grid.Row="4"
                         Grid.Column="1"
                         Margin="{StaticResource Margin4}"
@@ -112,9 +112,9 @@
                         Grid.Column="0"
                         Margin="{StaticResource Margin4}"
                         VerticalAlignment="Center"
-                        Text="{x:Static resx:ResUI.TbSystemProxyPac}" />
+                        Text="{x:Static resx:ResUI.TbSystemProxyPac}" IsVisible="False" />
                     <TextBox
-                        x:Name="txtGlobalHotkey4"
+                        x:Name="txtGlobalHotkey4" IsVisible="False"
                         Grid.Row="5"
                         Grid.Column="1"
                         Margin="{StaticResource Margin4}"

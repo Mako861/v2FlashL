@@ -41,33 +41,12 @@
                             Command="{Binding NotifyLeftClickCmd}"
                             Header="{x:Static resx:ResUI.menuShowOrHideMainWindow}"
                             IsVisible="{Binding BlIsNonWindows}" />
-                        <NativeMenuItem Command="{Binding CopyProxyCmdToClipboardCmd}" Header="{x:Static resx:ResUI.menuCopyProxyCmdToClipboard}" />
+                        <NativeMenuItem Command="{Binding ToggleKillSwitchCmd}" Header="Kill Switch" />
                         <NativeMenuItemSeparator />
-                        <NativeMenuItem
-                            Command="{Binding SystemProxyClearCmd}"
-                            Header="{x:Static resx:ResUI.menuSystemProxyClear}"
-                            IsChecked="{Binding BlSystemProxyClear}"
-                            ToggleType="Radio" />
-                        <NativeMenuItem
-                            Command="{Binding SystemProxySetCmd}"
-                            Header="{x:Static resx:ResUI.menuSystemProxySet}"
-                            IsChecked="{Binding BlSystemProxySet}"
-                            ToggleType="Radio" />
-                        <NativeMenuItem
-                            Command="{Binding SystemProxyNothingCmd}"
-                            Header="{x:Static resx:ResUI.menuSystemProxyNothing}"
-                            IsChecked="{Binding BlSystemProxyNothing}"
-                            ToggleType="Radio" />
-                        <NativeMenuItem
-                            Command="{Binding SystemProxyPacCmd}"
-                            Header="{x:Static resx:ResUI.menuSystemProxyPac}"
-                            IsChecked="{Binding BlSystemProxyPac}"
-                            IsVisible="{Binding BlSystemProxyPacVisible}"
-                            ToggleType="Radio" />
+                        <NativeMenuItem Command="{Binding ExportDiagnosticLogCmd}" Header="Собрать диагностический лог" />
                         <NativeMenuItemSeparator />
                         <NativeMenuItem Click="MenuAddServerViaClipboardClick" Header="{x:Static resx:ResUI.menuAddServerViaClipboard}" />
                         <NativeMenuItem Command="{Binding SubUpdateCmd}" Header="{x:Static resx:ResUI.menuSubUpdate}" />
-                        <NativeMenuItem Command="{Binding SubUpdateViaProxyCmd}" Header="{x:Static resx:ResUI.menuSubUpdateViaProxy}" />
                         <NativeMenuItemSeparator />
                         <NativeMenuItem Click="MenuExit_Click" Header="{x:Static resx:ResUI.menuExit}" />
                     </NativeMenu>

@@ -1,4 +1,5 @@
 using Semi.Avalonia;
+using v2rayN.Desktop.Common;
 
 namespace v2rayN.Desktop.ViewModels;
 
@@ -68,6 +69,7 @@ public partial class ThemeSettingViewModel : MyReactiveObject
                 {
                     _config.UiItem.CurrentLanguage = CurrentLanguage;
                     Thread.CurrentThread.CurrentUICulture = new(CurrentLanguage);
+                    (Application.Current as App)?.RefreshTrayMenu();
                     await ConfigTextHandler.SaveConfig();
                     NoticeManager.Instance.Enqueue(ResUI.NeedRebootTips);
                 }
@@ -81,16 +83,12 @@ public partial class ThemeSettingViewModel : MyReactiveObject
         {
             return;
         }
-        app.RequestedThemeVariant = CurrentTheme switch
+        if (V2FlashLTheme.IsSelected(CurrentTheme))
         {
-            nameof(ETheme.Dark) => ThemeVariant.Dark,
-            nameof(ETheme.Light) => ThemeVariant.Light,
-            nameof(ETheme.Aquatic) => SemiTheme.Aquatic,
-            nameof(ETheme.Desert) => SemiTheme.Desert,
-            nameof(ETheme.Dusk) => SemiTheme.Dusk,
-            nameof(ETheme.NightSky) => SemiTheme.NightSky,
-            _ => ThemeVariant.Default,
-        };
+            V2FlashLTheme.Apply(CurrentTheme);
+            return;
+        }
+        V2FlashLTheme.Apply(CurrentTheme);
     }
 
     private void ModifyFontSize()
