@@ -22,10 +22,10 @@
 
             <TextBox
                 x:Name="txtHostFilter"
-                Width="200"
+                Width="340"
                 Margin="{StaticResource MarginLr8}"
                 VerticalContentAlignment="Center"
-                PlaceholderText="{x:Static resx:ResUI.ConnectionsHostFilterTitle}" />
+                PlaceholderText="Поиск по хосту, правилу/цепочке и процессу" />
 
             <Button
                 x:Name="btnConnectionCloseAll"

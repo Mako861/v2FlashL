@@ -19,6 +19,9 @@ public partial class SubEditWindow : WindowBase<SubEditViewModel>
         this.WhenActivated(disposables =>
         {
             this.Bind(ViewModel, vm => vm.SubItemType, v => v.cmbSubItemType.SelectedItem).DisposeWith(disposables);
+            this.Bind(ViewModel, vm => vm.IsCustomSubscription, v => v.txtUserAgent.IsEnabled).DisposeWith(disposables);
+            this.Bind(ViewModel, vm => vm.IsCustomSubscription, v => v.txtPreSocksPort.IsEnabled).DisposeWith(disposables);
+            this.Bind(ViewModel, vm => vm.IsCustomSubscription, v => v.cmbCustomCoreType.IsEnabled).DisposeWith(disposables);
             this.OneWayBind(ViewModel, vm => vm.IsShowSubscription, v => v.gridSubscription.IsVisible).DisposeWith(disposables);
             this.Bind(ViewModel, vm => vm.SelectedSource.Remarks, v => v.txtRemarks.Text).DisposeWith(disposables);
             this.Bind(ViewModel, vm => vm.SelectedSource.Url, v => v.txtUrl.Text).DisposeWith(disposables);

@@ -13,6 +13,7 @@
     Design.DataContext="{x:Static dd:DesignData.SubEdit}"
     ShowInTaskbar="False"
     WindowStartupLocation="CenterScreen"
+    x:DataType="vms:SubEditViewModel"
     mc:Ignorable="d">
     <DockPanel Margin="{StaticResource Margin8}">
         <StackPanel
@@ -35,7 +36,7 @@
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
 
             <StackPanel Grid.IsSharedSizeScope="True">
-                <Grid RowDefinitions="Auto,Auto,Auto">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" SharedSizeGroup="SubEditLabel" />
                         <ColumnDefinition Width="400" />
@@ -75,6 +76,23 @@
                         Grid.Column="1"
                         Width="200"
                         Margin="{StaticResource Margin4}" />
+
+                    <TextBlock
+                        Grid.Row="3"
+                        Grid.Column="0"
+                        Margin="{StaticResource Margin4}"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding IsShowSubscription}"
+                        Text="Тип подписки" />
+                    <ComboBox
+                        x:Name="cmbSubscriptionMode"
+                        Grid.Row="3"
+                        Grid.Column="1"
+                        Width="200"
+                        Margin="{StaticResource Margin4}"
+                        IsVisible="{Binding IsShowSubscription}"
+                        ItemsSource="{Binding SubscriptionModes}"
+                        SelectedItem="{Binding SubscriptionMode, Mode=TwoWay}" />
                 </Grid>
 
                 <Grid x:Name="gridSubscription" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">

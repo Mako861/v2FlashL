@@ -330,6 +330,13 @@ public partial class CheckUpdateViewModel : MyReactiveObject
     {
         try
         {
+            if (V2FlashLConstants.DisableGuiUpdate)
+            {
+                const string msg = "Автообновление отключено в тестовой сборке. Скачайте новый ZIP вручную и распакуйте в отдельную папку.";
+                await UpdateView(_v2rayN, msg);
+                NoticeManager.Instance.SendMessageAndEnqueue(msg);
+                return;
+            }
             var fileName = _lstUpdated.FirstOrDefault(x => x.CoreType == _v2rayN)?.FileName;
             if (fileName.IsNullOrEmpty())
             {

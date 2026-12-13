@@ -22,6 +22,17 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
     [Reactive]
     public partial string NextProfile { get; set; }
 
+    /// <summary>Subscription type shown in the edit dialog: v2RayN, v2FlashL or "Свой".</summary>
+    [Reactive]
+    public partial string SubscriptionMode { get; set; }
+
+    [Reactive]
+    public partial bool IsCustomSubscription { get; set; }
+
+    public IReadOnlyList<string> SubscriptionModes { get; } = ["v2RayN", "v2FlashL", "Свой"];
+
+    private readonly string _initialSubscriptionMode;
+
     public ReactiveCommand<RxVoid, RxVoid> SelectPrevProfileCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> SelectNextProfileCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> SaveCmd { get; }
@@ -54,11 +65,16 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         SelectedSource = subItem.Id.IsNullOrEmpty() ? subItem : JsonUtils.DeepCopy(subItem);
         SubItemType = subItem.Id.IsNullOrEmpty() ? ESubItemType.Subscription : subItem.SubItemType;
         CustomCoreType = SelectedSource.CustomCoreType?.ToString() ?? string.Empty;
+        SubscriptionMode = DetectSubscriptionMode(SelectedSource);
+        _initialSubscriptionMode = SubscriptionMode;
+        IsCustomSubscription = SubscriptionMode == "Свой";
         PrevProfile = SelectedSource.PrevProfile;
         NextProfile = SelectedSource.NextProfile;
 
         this.WhenAnyValue(x => x.SubItemType)
             .Subscribe(type => IsShowSubscription = type == ESubItemType.Subscription);
+        this.WhenAnyValue(x => x.SubscriptionMode)
+            .Subscribe(mode => IsCustomSubscription = mode == "Свой");
     }
 
     private async Task SaveSubAsync()
@@ -108,15 +124,74 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         SelectedSource.CustomCoreType = Enum.TryParse<ECoreType>(CustomCoreType, out var coreType) ? coreType : null;
         SelectedSource.PrevProfile = PrevProfile;
         SelectedSource.NextProfile = NextProfile;
+        ApplySubscriptionMode();
 
         if (await ConfigDbHandler.AddSubItem(SelectedSource) == 0)
         {
-            NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
+            if (!string.Equals(_initialSubscriptionMode, SubscriptionMode, StringComparison.Ordinal))
+            {
+                NoticeManager.Instance.Enqueue("Тип подписки изменён. Обновите подписку, чтобы применить его к профилям.");
+            }
+            else
+            {
+                NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
+            }
             RequestClose?.Invoke(this, EventArgs.Empty);
         }
         else
         {
             NoticeManager.Instance.Enqueue(ResUI.OperationFailed);
+        }
+    }
+
+    private static string DetectSubscriptionMode(SubItem item)
+    {
+        var ua = item.UserAgent ?? string.Empty;
+        if (item.PreSocksPort == V2FlashLConstants.PreSocksSentinel ||
+            ua.StartsWith(V2FlashLConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return "v2FlashL";
+        }
+        if (item.CustomCoreType is not null)
+        {
+            return "Свой";
+        }
+        if (!string.IsNullOrEmpty(ua) &&
+            !ua.StartsWith(V2FlashLConstants.LegacyUserAgentPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return "Свой";
+        }
+        return "v2RayN";
+    }
+
+    private void ApplySubscriptionMode()
+    {
+        switch (SubscriptionMode)
+        {
+            case "v2FlashL":
+                SelectedSource.UserAgent = V2FlashLConstants.UserAgentV2FlashL;
+                SelectedSource.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+                SelectedSource.CustomCoreType = ECoreType.Xray;
+                break;
+            case "Свой":
+                // Custom mode: keep the fields the user filled in, but do not
+                // leave the managed sentinel that would force v2FlashL behavior.
+                if (SelectedSource.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+                {
+                    SelectedSource.PreSocksPort = 0;
+                }
+                if (SelectedSource.UserAgent?.StartsWith(V2FlashLConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    SelectedSource.UserAgent = string.Empty;
+                }
+                // A custom core marker distinguishes "Свой" from stock v2RayN.
+                SelectedSource.CustomCoreType ??= ECoreType.Xray;
+                break;
+            default:
+                SelectedSource.UserAgent = V2FlashLConstants.UserAgentV2RayN;
+                SelectedSource.PreSocksPort = 0;
+                SelectedSource.CustomCoreType = null;
+                break;
         }
     }
 

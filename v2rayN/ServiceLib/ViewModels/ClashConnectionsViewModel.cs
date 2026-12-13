@@ -24,6 +24,17 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
             await ClashConnectionClose(true);
         });
 
+        this.WhenAnyValue(x => x.HostFilter)
+            .Throttle(TimeSpan.FromMilliseconds(250))
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(filter =>
+            {
+                if (!string.IsNullOrEmpty(filter) || _lastConnections is not null)
+                {
+                    _ = RefreshConnections(_lastConnections);
+                }
+            });
+
         this.WhenActivated(disposables =>
         {
             var cancelDisposable = new CancellationDisposable();
@@ -41,7 +52,10 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
     public ReactiveCommand<RxVoid, RxVoid> ConnectionCloseCmd { get; }
     public ReactiveCommand<RxVoid, RxVoid> ConnectionCloseAllCmd { get; }
 
+    /// <summary>Global filter: matches host, rule/chain and process path.</summary>
     [Reactive] public partial string HostFilter { get; set; }
+
+    private List<ConnectionItem>? _lastConnections;
 
     [Reactive] public partial bool AutoRefresh { get; set; }
 
@@ -53,6 +67,7 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
             return;
         }
 
+        _lastConnections = ret?.connections;
         RxSchedulers.MainThreadScheduler.Schedule(() =>
         {
             _ = RefreshConnections(ret?.connections);
@@ -79,7 +94,12 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
                 hostSb.Append($" ({item.metadata.sniffHost})");
             }
             var host = hostSb.ToString();
-            if (HostFilter.IsNotEmpty() && !host.Contains(HostFilter))
+            var chain = $"{item.rule} , {string.Join("->", item.chains ?? [])}";
+            var processPath = item.metadata.processPath ?? string.Empty;
+            if (HostFilter.IsNotEmpty()
+                && !host.Contains(HostFilter, StringComparison.OrdinalIgnoreCase)
+                && !chain.Contains(HostFilter, StringComparison.OrdinalIgnoreCase)
+                && !processPath.Contains(HostFilter, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -92,7 +112,7 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
                 Host = host,
                 Time = (dtNow - item.start).TotalSeconds < 0 ? 1 : (dtNow - item.start).TotalSeconds,
                 Elapsed = (dtNow - item.start).ToString(@"hh\:mm\:ss"),
-                Chain = $"{item.rule} , {string.Join("->", item.chains ?? [])}",
+                Chain = chain,
                 ProcessPath = item.metadata.processPath,
             };
 

@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia.VisualTree;
 using DialogHostAvalonia;
 using v2rayN.Desktop.Common;
@@ -29,6 +30,9 @@ public partial class ProfilesView : ReactiveUserControl<ProfilesViewModel>
         {
             this.OneWayBind(ViewModel, vm => vm.ProfileItems, v => v.lstProfiles.ItemsSource).DisposeWith(disposables);
             this.Bind(ViewModel, vm => vm.SelectedProfile, v => v.lstProfiles.SelectedItem).DisposeWith(disposables);
+
+            ViewModel.ProfileItems.CollectionChanged += ProfileItems_CollectionChanged;
+            Dispatcher.UIThread.Post(UpdateServerDetailColumns);
 
             // this.OneWayBind(ViewModel, vm => vm.SubItems, v => v.lstGroup.ItemsSource).DisposeWith(disposables);
             this.Bind(ViewModel, vm => vm.SelectedSub, v => v.lstGroup.SelectedItem).DisposeWith(disposables);
@@ -182,9 +186,34 @@ public partial class ProfilesView : ReactiveUserControl<ProfilesViewModel>
 
     public void RefreshServersBiz()
     {
+        UpdateServerDetailColumns();
         if (lstProfiles.SelectedIndex >= 0)
         {
             lstProfiles.ScrollIntoView(lstProfiles.SelectedItem, null);
+        }
+    }
+
+    private void ProfileItems_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => UpdateServerDetailColumns();
+
+    /// <summary>
+    /// Custom (v2FlashL/Xray JSON) profiles have no meaningful port, transport
+    /// protocol or TLS columns; hide them when every visible profile is Custom.
+    /// </summary>
+    private void UpdateServerDetailColumns()
+    {
+        if (ViewModel is null)
+        {
+            return;
+        }
+        var hasNonCustom = ViewModel.ProfileItems.Any(x => x.ConfigType != EConfigType.Custom);
+        foreach (var column in lstProfiles.Columns)
+        {
+            var tag = column.Tag?.ToString();
+            if (tag is "Port" or "Network" or "StreamSecurity")
+            {
+                column.IsVisible = hasNonCustom;
+            }
         }
     }
 
