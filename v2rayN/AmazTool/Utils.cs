@@ -50,16 +50,12 @@ internal class Utils
 
     public static void StartV2RayN()
     {
-        // Start the executable by full path in the installation directory.
-        // A bare "v2rayN" relies on shell lookup/PATH and can resolve to an old
-        // copy (or fail) after an update.
-        var exeName = OperatingSystem.IsWindows() ? $"{V2rayN}.exe" : V2rayN;
         Process process = new()
         {
             StartInfo = new()
             {
                 UseShellExecute = true,
-                FileName = Path.Combine(StartupPath(), exeName),
+                FileName = V2rayN,
                 WorkingDirectory = StartupPath()
             }
         };

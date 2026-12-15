@@ -185,7 +185,7 @@ if [[ "$copy_failed" -ne 0 ]]; then
     exit 1
 fi
 
-for rel in "v2rayN" "AmazTool" "AmazTool.next" "bin/xray/xray" "bin/mihomo/mihomo"; do
+for rel in "v2rayN" "AmazTool" "bin/xray/xray" "bin/mihomo/mihomo"; do
     [[ -f "$INSTALL/$rel" ]] && chmod +x "$INSTALL/$rel"
 done
 

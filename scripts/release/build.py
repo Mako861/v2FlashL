@@ -50,7 +50,7 @@ def check_arch(stream, os_name, arch, name):
 def verify_zip(rid, path):
     root, _, os_name, arch = package_names(rid)
     ext = ".exe" if os_name == "windows" else ""
-    executables = {f"{name}{ext}" for name in ("v2rayN", "AmazTool.next", "bin/xray/xray", "bin/mihomo/mihomo")}
+    executables = {f"{name}{ext}" for name in ("v2rayN", "AmazTool", "bin/xray/xray", "bin/mihomo/mihomo")}
     required = executables | {"LICENSE.txt", "licenses/Xray.txt", "licenses/Mihomo.txt", "RELEASE_INPUTS.json",
                               "bin/geoip.dat", "bin/geosite.dat", "bin/geoip.metadb", "bin/Country.mmdb",
                               "bin/geoip-only-cn-private.dat"}
@@ -87,12 +87,6 @@ def verify_zip(rid, path):
                 if destinations.get(parent) is False:
                     raise ValueError(f"ZIP entry is nested beneath a file: {key}")
                 parent = parent.rpartition("/")[0]
-        # 8.0.5.13+ ships the updater under .next so the previous release's
-        # running updater can replace the app without moving its own exe
-        # across volumes. A top-level AmazTool would reintroduce that failure.
-        old_updater = "AmazTool.exe" if ext else "AmazTool"
-        if any(key.casefold() == old_updater.casefold() for key in files):
-            raise ValueError(f"release ZIP must ship the updater as AmazTool.next, found top-level {old_updater}")
         missing = sorted(name for name in required if name not in files or files[name].file_size == 0)
         if missing:
             raise ValueError(f"missing files in {path.name}: {', '.join(missing)}")
@@ -146,13 +140,8 @@ def package(rid, tmp, result, version, base, tag, trim=False):
     helper = tmp / f"helper-{rid}"
     publish_project("v2rayN.Desktop", rid, out, trim=trim)
     publish_project("AmazTool", rid, helper, bundle_native=True)
-    # The updater is shipped under a non-running name so the previous
-    # release (whose updater is running from AmazTool[.exe]) can replace the
-    # app without trying to move its own executable across volumes. The app
-    # promotes AmazTool.next to AmazTool on startup/update check.
-    updater = "AmazTool.next.exe" if windows else "AmazTool.next"
-    published_updater = helper / ("AmazTool.exe" if windows else "AmazTool")
-    shutil.copyfile(published_updater, out / updater)
+    updater = "AmazTool.exe" if windows else "AmazTool"
+    shutil.copyfile(helper / updater, out / updater)
     for group in ("common", rid):
         shutil.copytree(tmp / "inputs" / group, out, dirs_exist_ok=True)
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE.txt")
