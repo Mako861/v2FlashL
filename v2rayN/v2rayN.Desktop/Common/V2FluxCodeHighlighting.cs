@@ -84,7 +84,7 @@ public static class V2FluxCodeHighlighting
                   <Word>false</Word>
                   <Word>null</Word>
                 </Keywords>
-                <Rule color="Comment">#[^\r\n]*</Rule>
+                <Rule color="Comment">[#][^\r\n]*</Rule>
               </RuleSet>
             </SyntaxDefinition>
             """);
@@ -117,7 +117,29 @@ public static class V2FluxCodeHighlighting
     private static IHighlightingDefinition Load(string xshd)
     {
         using var reader = XmlReader.Create(new StringReader(xshd));
-        return HighlightingLoader.Load(reader, HighlightingManager.Instance);
+        var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+        ValidateRules(definition);
+        return definition;
+    }
+
+    /// <summary>
+    /// AvaloniaEdit compiles XSHD regexes with IgnorePatternWhitespace, where a
+    /// leading '#' starts a regex comment and turns a rule into an empty match
+    /// (AvaloniaEdit then throws during layout). Reject such definitions while
+    /// loading so the preview falls back to plain text instead of failing.
+    /// </summary>
+    private static void ValidateRules(IHighlightingDefinition definition)
+    {
+        var rules = definition.MainRuleSet?.Rules;
+        if (rules is null) return;
+        foreach (var rule in rules)
+        {
+            if (rule.Regex.IsMatch(string.Empty))
+            {
+                throw new InvalidOperationException(
+                    $"Highlighting rule in '{definition.Name}' matches an empty string: {rule.Regex}");
+            }
+        }
     }
 
     private readonly record struct CodePalette(

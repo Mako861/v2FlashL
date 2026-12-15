@@ -100,7 +100,7 @@ git push origin $tag
 ## Публикация и проверка
 
 Готовый комплект лежит в `v2Flux/artifacts/release/<тег>/`. Откройте
-PowerShell 7 в папке готового выпуска (например, `v8.0.5.12`).
+PowerShell 7 в папке готового выпуска (например, `v8.0.5.13`).
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -109,7 +109,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $dist = (Get-Location).Path
 $tag  = Split-Path -Leaf $dist
 if ($tag -notmatch '^v\d+(\.\d+){3}$') {
-    throw "Откройте PowerShell в папке выпуска вида v8.0.5.12, а не в: $dist"
+    throw "Откройте PowerShell в папке выпуска вида v8.0.5.13, а не в: $dist"
 }
 
 python .\publish.py --dist $dist --expect-tag $tag --dry-run

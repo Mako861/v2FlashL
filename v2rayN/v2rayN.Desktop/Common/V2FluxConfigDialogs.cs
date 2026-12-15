@@ -1,3 +1,4 @@
+using ServiceLib.Common;
 using ServiceLib.Manager;
 using ServiceLib.V2Flux;
 using v2rayN.Desktop.Views;
@@ -22,8 +23,19 @@ public static class V2FluxConfigDialogs
         IReadOnlyList<string>? notes = null,
         V2FluxCodeKind kind = V2FluxCodeKind.Plain)
     {
-        var window = new V2FluxConfigPreviewWindow(title, content, subtitle, notes, kind);
-        await window.ShowDialog(owner);
+        try
+        {
+            var window = new V2FluxConfigPreviewWindow(title, content, subtitle, notes, kind);
+            await window.ShowDialog(owner);
+        }
+        catch (Exception ex) when (kind != V2FluxCodeKind.Plain)
+        {
+            // Highlighting/layout must never prevent viewing a loaded config:
+            // retry once as plain read-only text and keep the diagnostic.
+            Logging.SaveLog("V2FluxConfigDialogs.ShowPreview(plain fallback)", ex);
+            var plain = new V2FluxConfigPreviewWindow(title, content, subtitle, notes, V2FluxCodeKind.Plain);
+            await plain.ShowDialog(owner);
+        }
     }
 
     private static async Task ShowLoadedAsync(Window owner, bool mihomo)
