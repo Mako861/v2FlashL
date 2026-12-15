@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using ServiceLib.V2FlashL;
 
 namespace V2FlashL.Core;
 
@@ -74,7 +75,7 @@ public static class XrayConfigAdapter
             ["rules"] = new JsonArray(new JsonObject
             {
                 ["type"] = "field",
-                ["inboundTag"] = new JsonArray("v2fl-bridge"),
+                ["inboundTag"] = new JsonArray(V2FlashLConstants.BridgeInboundTag),
                 ["outboundTag"] = mainTag
             })
         };
@@ -141,7 +142,7 @@ public static class XrayConfigAdapter
 
     private static JsonObject CreateBridgeInbound(AdapterOptions options) => new()
     {
-        ["tag"] = "v2fl-bridge",
+        ["tag"] = V2FlashLConstants.BridgeInboundTag,
         ["listen"] = "127.0.0.1",
         ["port"] = options.BridgePort,
         ["protocol"] = "socks",

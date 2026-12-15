@@ -1,10 +1,10 @@
-# v2FlashL
+# v2Flux
 
-v2FlashL – форк [v2RayN](https://github.com/2dust/v2rayN) на Avalonia с TUN и поддержкой связки Mihomo + Xray для управляемых профилей.
+v2Flux – форк [v2RayN](https://github.com/2dust/v2rayN) на Avalonia с TUN и поддержкой связки Mihomo + Xray для управляемых профилей.
 
 ## Скачать
 
-[Релизы v2FlashL](https://github.com/Mako861/v2FlashL/releases). Выберите ZIP для своей ОС и архитектуры:
+[Релизы v2Flux](https://github.com/Mako861/v2Flux/releases). Выберите ZIP для своей ОС и архитектуры:
 
 | Платформа | Архив |
 | --- | --- |
@@ -17,6 +17,6 @@ v2FlashL – форк [v2RayN](https://github.com/2dust/v2rayN) на Avalonia с
 
 ## Разработка и выпуск
 
-[Единый гайд выпуска](scripts/release/README.md): коммит, тег и публикация на Windows; тесты и сборка в контейнере. Ручная подготовка бинарников не требуется.
+[Единый гайд выпуска](scripts/release/README.md): сценарий «давай сделаем релиз» (агент готовит release note и сборку, пользователь проверяет и коммитит), а также ручной порядок из чистого тега: коммит, тег и публикация на Windows, тесты и сборка в контейнере. Ручная подготовка бинарников не требуется.
 
 Базовый проект: [v2RayN](https://github.com/2dust/v2rayN). Лицензия: [GPL-3.0](LICENSE).

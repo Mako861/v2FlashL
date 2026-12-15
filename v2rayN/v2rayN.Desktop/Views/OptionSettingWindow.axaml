@@ -119,6 +119,7 @@
                             Theme="{DynamicResource CardCheckGroupListBox}" />
 
                         <TextBlock
+                            x:Name="tbRouteOnly"
                             Grid.Row="6"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
@@ -1048,6 +1049,7 @@
                         RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
 
                         <TextBlock
+                            x:Name="tbTunAutoRoute"
                             Grid.Row="2"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
@@ -1061,6 +1063,7 @@
                             HorizontalAlignment="Left" />
 
                         <TextBlock
+                            x:Name="tbTunStrictRoute"
                             Grid.Row="3"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
@@ -1153,6 +1156,7 @@
                             IsVisible="False" />
 
                         <TextBlock
+                            x:Name="tbRouteExcludeAddress"
                             Grid.Row="9"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
@@ -1168,6 +1172,7 @@
                             Classes="TextArea"
                             TextWrapping="Wrap" />
                         <TextBlock
+                            x:Name="tbRouteExcludeAddressTip"
                             Grid.Row="9"
                             Grid.Column="2"
                             Margin="{StaticResource Margin4}"
@@ -1204,6 +1209,7 @@
                             HorizontalAlignment="Left" />
 
                         <TextBlock
+                            x:Name="tbTunDnsMode"
                             Grid.Row="12"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"
@@ -1215,7 +1221,8 @@
                             Grid.Column="1"
                             Width="200"
                             Margin="{StaticResource Margin4}"
-                            HorizontalAlignment="Left" />
+                            HorizontalAlignment="Left"
+                            ToolTip.Tip="Как Mihomo управляет системным DNS в TUN: Default — поведение по умолчанию; disabled — не менять системный DNS; native — использовать адрес TUN как DNS; hijack — перехватывать DNS (на Windows нужен strict-route, на Linux — auto-route). Режим fake-ip/redir-host задаётся отдельно." />
                     </Grid>
                 </ScrollViewer>
             </TabItem>
@@ -1344,21 +1351,21 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="v2FlashL">
+            <TabItem Header="v2Flux">
                 <ScrollViewer VerticalScrollBarVisibility="Visible">
                     <StackPanel Margin="{StaticResource Margin8}" Spacing="10">
                         <TextBlock
                             FontSize="16"
                             FontWeight="SemiBold"
-                            Text="v2FlashL" />
+                            Text="v2Flux" />
                         <TextBlock
                             TextWrapping="Wrap"
-                            Text="v2FlashL работает только в режиме TUN. Устаревшая защита TUN из оригинала не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
+                            Text="v2Flux работает только в режиме TUN. Устаревшая защита TUN из оригинала не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
                             <CheckBox x:Name="chkV2FlashLKillSwitch" IsChecked="{Binding KillSwitchEnabled, Mode=TwoWay}" />
                         </StackPanel>
-                        <TextBlock TextWrapping="Wrap" Text="Kill Switch (soft): при падении ядра трафик не уходит напрямую." />
+                        <TextBlock TextWrapping="Wrap" Text="Kill Switch (soft): при подтверждённом сбое ядра/TUN пара останавливается, но прямой выход в сеть не блокируется. Для блокировки egress включите Hard Kill Switch." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Подтверждать отключение TUN (VPN)" />
                             <CheckBox x:Name="chkV2FlashLConfirmTunDisable" IsChecked="{Binding ConfirmTunDisable, Mode=TwoWay}" />
@@ -1368,9 +1375,8 @@
                             <TextBlock VerticalAlignment="Center" Text="Hard Kill Switch (WFP / nftables / pf)" />
                             <CheckBox x:Name="chkV2FlashLKillSwitchHard" IsChecked="{Binding KillSwitchHardEnabled, Mode=TwoWay}" />
                         </StackPanel>
-                        <TextBlock TextWrapping="Wrap" Text="Hard-режим блокирует egress на уровне ОС при сбое ядер/TUN: разрешены loopback, TUN, LAN, DHCP; в обычном режиме не активен. Снятие — переключатель Kill Switch сверху или кнопка ниже; при закрытии программы блокировка снимается." />
+                        <TextBlock TextWrapping="Wrap" Text="Hard-режим блокирует egress на уровне ОС при сбое ядер/TUN: разрешены loopback, TUN, LAN, DHCP; в обычном режиме не активен. Снятие – переключатель Kill Switch в статус-баре или трее либо меню v2Flux → «Снять Kill Switch сейчас» в главном окне; при закрытии программы блокировка снимается." />
                         <TextBlock TextWrapping="Wrap" Text="{Binding EgressGuardStatus}" />
-                        <Button x:Name="btnDisarmV2FlashLHardKillSwitch" Content="Снять Kill Switch сейчас" />
                         <TextBlock Text="Сгенерированные конфиги:" />
                         <TextBox IsReadOnly="True" Text="{Binding V2FlashLArchivePath}" />
                         <Button x:Name="btnOpenV2FlashLArchive" Content="Открыть папку конфигов" />
@@ -1380,8 +1386,17 @@
                             Text="Пользовательские правила" />
                         <TextBlock
                             TextWrapping="Wrap"
-                            Text="Редактор v2FlashL: таблица с поиском и проверкой, включение/выключение, порядок, raw-режим и предпросмотр. Порядок правил = порядок в Mihomo." />
+                            Text="Редактор v2Flux: таблица с поиском и проверкой, включение/выключение, порядок, raw-режим и предпросмотр. Порядок правил = порядок в Mihomo." />
                         <Button x:Name="btnOpenV2FlashLUserRules" Content="Открыть редактор правил" />
+                        <TextBlock
+                            Margin="0,8,0,0"
+                            FontWeight="SemiBold"
+                            Text="Загруженные конфиги (только при запущенном VPN)" />
+                        <TextBlock
+                            TextWrapping="Wrap"
+                            Text="Показывают конфигурации, с которыми реально работают ядра Mihomo и Xray, включая последний hot-reload правил. Секреты в окне просмотра скрыты." />
+                        <Button x:Name="btnShowLoadedMihomo" Content="Показать загруженный конфиг Mihomo" />
+                        <Button x:Name="btnShowLoadedXray" Content="Показать загруженный конфиг Xray" />
                         <Button
                             x:Name="btnVpnDiagnostics"
                             Content="Диагностика VPN (Windows)"

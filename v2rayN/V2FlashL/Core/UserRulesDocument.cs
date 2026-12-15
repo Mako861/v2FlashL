@@ -25,6 +25,8 @@ public sealed class UserRuleEntry
     public string? Comment { get; init; }
     public string? Raw { get; init; }
     public string? Error { get; set; }
+    /// <summary>1-based line number in the raw document (0 when synthesized).</summary>
+    public int LineNumber { get; init; }
 
     public bool Enabled => Kind == UserRuleEntryKind.Rule;
 }
@@ -47,8 +49,10 @@ public static class UserRulesDocument
             return result;
         }
 
+        var lineNumber = 0;
         foreach (var rawLine in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
         {
+            lineNumber++;
             var line = rawLine.Trim();
             if (line.Length == 0)
             {
@@ -70,13 +74,19 @@ public static class UserRulesDocument
                             Kind = UserRuleEntryKind.DisabledRule,
                             Rule = disabledRule,
                             Error = Validate(disabledRule),
+                            LineNumber = lineNumber,
                         });
                         continue;
                     }
+                    // Preserve the exact raw line as an invalid entry: Serialize
+                    // writes it back unchanged, so repeated formatting/import is
+                    // idempotent and the error does not accumulate in a comment.
                     result.Add(new UserRuleEntry
                     {
-                        Kind = UserRuleEntryKind.Comment,
-                        Comment = SanitizeComment($"{DisabledPrefix} {rest} ({disabledError})"),
+                        Kind = UserRuleEntryKind.Invalid,
+                        Raw = line,
+                        Error = $"выключенное правило: {disabledError}",
+                        LineNumber = lineNumber,
                     });
                     continue;
                 }
@@ -85,6 +95,7 @@ public static class UserRulesDocument
                 {
                     Kind = UserRuleEntryKind.Comment,
                     Comment = SanitizeComment(body),
+                    LineNumber = lineNumber,
                 });
                 continue;
             }
@@ -96,6 +107,7 @@ public static class UserRulesDocument
                     Kind = UserRuleEntryKind.Rule,
                     Rule = rule,
                     Error = Validate(rule),
+                    LineNumber = lineNumber,
                 });
             }
             else
@@ -105,6 +117,7 @@ public static class UserRulesDocument
                     Kind = UserRuleEntryKind.Invalid,
                     Raw = line,
                     Error = error,
+                    LineNumber = lineNumber,
                 });
             }
         }
@@ -155,7 +168,9 @@ public static class UserRulesDocument
         {
             return "пустое значение";
         }
-        if (value.Any(char.IsControl) || value.Contains(','))
+        // Regex values may contain commas (e.g. ^a{1,2}$); other matchers use a
+        // simple comma-separated raw syntax where a comma is ambiguous.
+        if (value.Any(char.IsControl) || (!RuleValueUtil.IsRegexType(type) && value.Contains(',')))
         {
             return "значение содержит недопустимые символы (запятая/управляющий символ)";
         }
@@ -170,6 +185,10 @@ public static class UserRulesDocument
         if (rule.Flags is { Count: > 0 } && rule.Flags.Any(flag => !string.Equals(flag, "no-resolve", StringComparison.OrdinalIgnoreCase)))
         {
             return "поддерживается только флаг no-resolve";
+        }
+        if (rule.Flags is { Count: > 0 } && !RuleValueUtil.SupportsNoResolve(type))
+        {
+            return "флаг no-resolve поддерживается только для IP-CIDR, IP-CIDR6, SRC-IP-CIDR и GEOIP";
         }
 
         return type switch
@@ -210,30 +229,65 @@ public static class UserRulesDocument
     {
         rule = new UserRule(string.Empty, string.Empty, string.Empty);
         error = string.Empty;
-        var parts = line.Split(',', StringSplitOptions.TrimEntries);
-        if (parts.Length < 3)
+        var firstComma = line.IndexOf(',');
+        if (firstComma < 0)
         {
             error = "нужно минимум 3 поля: ТИП,ЗНАЧЕНИЕ,ПОЛИТИКА";
             return false;
         }
-        var type = parts[0].ToUpperInvariant();
-        var value = parts[1];
-        if (type.Length == 0 || value.Length == 0)
+        var type = line[..firstComma].Trim().ToUpperInvariant();
+        if (type.Length == 0)
         {
             error = "пустой тип или значение";
             return false;
         }
-        if (!TryNormalizePolicy(parts[2], out var policy))
+
+        string value;
+        string policyText;
+        var flags = new List<string>();
+        if (RuleValueUtil.IsRegexType(type))
         {
-            error = "неизвестная политика: " + parts[2];
+            // Mihomo regex rules take the policy as the LAST comma field; the
+            // regex itself may contain commas (^a{1,2}$) and even ",no-resolve".
+            // no-resolve is not supported on regex matchers, so there are no flags.
+            var lastComma = line.LastIndexOf(',');
+            if (lastComma <= firstComma)
+            {
+                error = "нужно минимум 3 поля: ТИП,ЗНАЧЕНИЕ,ПОЛИТИКА";
+                return false;
+            }
+            value = line[(firstComma + 1)..lastComma].Trim();
+            policyText = line[(lastComma + 1)..].Trim();
+        }
+        else
+        {
+            var parts = line.Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length < 3)
+            {
+                error = "нужно минимум 3 поля: ТИП,ЗНАЧЕНИЕ,ПОЛИТИКА";
+                return false;
+            }
+            value = parts[1];
+            policyText = parts[2];
+            // Keep every supplied flag: Validate reports unknown flags instead of
+            // silently dropping them and changing the rule's semantics.
+            flags = parts.Skip(3)
+                .Where(flag => flag.Length > 0)
+                .Select(flag => flag.ToLowerInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (value.Length == 0)
+        {
+            error = "пустой тип или значение";
             return false;
         }
-        var flags = parts.Skip(3)
-            .Where(flag => flag.Length > 0)
-            .Select(flag => flag.ToLowerInvariant())
-            .Where(flag => flag == "no-resolve")
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        if (!TryNormalizePolicy(policyText, out var policy))
+        {
+            error = "неизвестная политика: " + policyText;
+            return false;
+        }
         rule = new UserRule(type, value, policy, flags);
         return true;
     }
@@ -261,6 +315,10 @@ public static class UserRulesDocument
             return "для пути используйте PROCESS-PATH или PROCESS-PATH-WILDCARD";
         }
 
+        if (RuleValueUtil.HasRegexWhitespaceHazard(value))
+        {
+            return "regex: пробелы по краям или вокруг запятой Mihomo обрезает; уберите их или используйте \\s";
+        }
         return RuleValueUtil.TryNormalizeRegex(value, escapeWindowsPath: type == "PROCESS-PATH-REGEX", out _)
             ? null
             : "regex: неверный синтаксис (проверьте скобки, квантификаторы и escape-последовательности)";

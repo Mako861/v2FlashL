@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ServiceLib.V2FlashL;
 using v2rayN.Desktop.Base;
 using v2rayN.Desktop.Common;
 
@@ -12,6 +13,26 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
     {
         InitializeComponent();
 
+        // v2FlashL runs only through the Mihomo TUN bridge: Xray inbound
+        // sniffing.routeOnly (stock v2RayN) has no effect, so hide the control.
+        if (V2FlashLHost.Current.IsTunOnlyMode)
+        {
+            tbRouteOnly.IsVisible = false;
+            togrouteOnly.IsVisible = false;
+            // v2FlashL fixes the DNS-safe TUN envelope (auto-route, strict-route,
+            // dns-mode hijack, no route exclusions); these upstream controls
+            // would either do nothing or open a DNS leak path.
+            tbTunAutoRoute.IsVisible = false;
+            togAutoRoute.IsVisible = false;
+            tbTunStrictRoute.IsVisible = false;
+            togStrictRoute.IsVisible = false;
+            tbRouteExcludeAddress.IsVisible = false;
+            txtRouteExcludeAddress.IsVisible = false;
+            tbRouteExcludeAddressTip.IsVisible = false;
+            tbTunDnsMode.IsVisible = false;
+            cmbDnsMode.IsVisible = false;
+        }
+
         Loaded += Window_Loaded;
         btnCancel.Click += (s, e) => Close();
         _config = ConfigTextHandler.Config;
@@ -21,12 +42,23 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
         btnBrowseCustomSystemProxyScriptPath.Click += BtnBrowseCustomSystemProxyScriptPath_Click;
         btnOpenV2FlashLArchive.Click += BtnOpenV2FlashLArchive_Click;
         btnVpnDiagnostics.Click += BtnVpnDiagnostics_Click;
-        btnDisarmV2FlashLHardKillSwitch.Click += async (_, _) => await ViewModel.DisarmHardKillSwitchAsync();
         btnOpenV2FlashLUserRules.Click += async (_, _) =>
         {
             await new V2FlashLUserRulesWindow().ShowDialog(this);
             StatusBarViewModel.Instance.RefreshKillSwitchStatus();
         };
+        btnShowLoadedMihomo.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
+        btnShowLoadedXray.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
+        if (V2FlashLHost.Current.GetLoadedMihomoConfig() is null)
+        {
+            btnShowLoadedMihomo.IsEnabled = false;
+            ToolTip.SetTip(btnShowLoadedMihomo, "Доступно при запущенном managed-профиле (TUN/VPN).");
+        }
+        if (V2FlashLHost.Current.GetLoadedXrayConfig() is null)
+        {
+            btnShowLoadedXray.IsEnabled = false;
+            ToolTip.SetTip(btnShowLoadedXray, "Доступно при запущенном managed-профиле (TUN/VPN).");
+        }
 
         clbdestOverride.ItemsSource = Global.destOverrideProtocols;
         _config.Inbound.First().DestOverride?.ForEach(it =>

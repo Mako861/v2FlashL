@@ -28,7 +28,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
 
         try
         {
-            await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, ECoreType.v2rayN));
+            await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, V2FlashLConstants.ProductName));
             var (status, download) = await FindGuiRelease(preRelease, installedVersion, target, cancellationToken);
             if (download is null)
             {
@@ -37,7 +37,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
             }
 
             releasePage = download.Page;
-            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, ECoreType.v2rayN));
+            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, V2FlashLConstants.ProductName));
             using var client = new HttpClient(downloadService.Handler, false)
             {
                 Timeout = Global.ProxyFetch,
@@ -52,12 +52,12 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
         {
             Logging.SaveLog(_tag, ex);
-            await UpdateFunc(false, "Обновление v2FlashL отменено.");
+            await UpdateFunc(false, "Обновление v2Flux отменено.");
             throw;
         }
         catch (Exception ex)
         {
-            var detail = ex is InvalidDataException ? ex.Message : $"Не удалось загрузить обновление v2FlashL: {ex.Message}";
+            var detail = ex is InvalidDataException ? ex.Message : $"Не удалось загрузить обновление v2Flux: {ex.Message}";
             var message = WithManualUpdate(detail, releasePage);
             Logging.SaveLog($"{_tag}: {message}", ex);
             await UpdateFunc(false, message);
@@ -131,11 +131,11 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         var release = await ReleaseSource.GetLatestGuiRelease(coreInfo, preRelease, cancellationToken);
         if (release is null || !SemanticVersion.TryParse(release.TagName, out var remoteVersion) || remoteVersion is null)
         {
-            return Unavailable("Не удалось определить версию релиза v2FlashL.", coreInfo.Url!);
+            return Unavailable("Не удалось определить версию релиза v2Flux.", coreInfo.Url!);
         }
         if (installedVersion >= remoteVersion)
         {
-            return (new UpdateResult(false, string.Format(ResUI.IsLatestN, ECoreType.v2rayN, installedVersion.ToStandardVersionString("v"))), null);
+            return (new UpdateResult(false, string.Format(ResUI.IsLatestN, V2FlashLConstants.ProductName, installedVersion.ToStandardVersionString("v"))), null);
         }
 
         var page = IsHttpsUrl(release.HtmlUrl) ? release.HtmlUrl! : $"{coreInfo.Url}/tag/{Uri.EscapeDataString(release.TagName!)}";
@@ -359,7 +359,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
             catch (Exception ex)
             {
                 Logging.SaveLog(_tag, ex);
-                return new UpdateResult(false, WithManualUpdate($"Не удалось проверить обновление v2FlashL: {ex.Message}", GetGuiCoreInfo().Url!));
+                return new UpdateResult(false, WithManualUpdate($"Не удалось проверить обновление v2Flux: {ex.Message}", GetGuiCoreInfo().Url!));
             }
         }
         return await CheckUpdateAsync(type, checkPreRelease, cancellationToken);

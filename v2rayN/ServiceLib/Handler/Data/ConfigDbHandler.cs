@@ -1398,7 +1398,7 @@ public static class ConfigDbHandler
     /// <param name="subid">Subscription ID to associate with the servers</param>
     /// <param name="isSub">Whether this is from a subscription</param>
     /// <returns>Number of successfully imported servers or -1 if failed</returns>
-    private static async Task<int> AddBatchServersCommon(string strData, string subid, bool isSub, SubscriptionMode? subscriptionMode = null)
+    private static async Task<int> AddBatchServersCommon(string strData, string subid, bool isSub, SubscriptionMode? subscriptionMode = null, Action? onDuplicate = null)
     {
         if (strData.IsNullOrEmpty())
         {
@@ -1429,9 +1429,14 @@ public static class ConfigDbHandler
         {
             foreach (var str in arrData.Where(t => t.StartsWith(Global.HttpsProtocol) || t.StartsWith(Global.HttpProtocol)))
             {
-                if (await AddSubItem(str, subscriptionMode) == 0)
+                var result = await AddSubItem(str, subscriptionMode);
+                if (result == 0)
                 {
                     countServers++;
+                }
+                else if (result == DuplicateSubscriptionUrl)
+                {
+                    onDuplicate?.Invoke();
                 }
             }
         }
@@ -1917,14 +1922,23 @@ public static class ConfigDbHandler
         }
 
         SubscriptionMode? subscriptionMode = null;
+        var duplicateSubscription = false;
         if (!isSub && V2FlashLHost.Current.IsEnabled)
         {
-            var urls = ExtractSubscriptionUrls(strData);
+            var urls = new List<string>();
+            foreach (var url in ExtractSubscriptionUrls(strData))
+            {
+                if (await SQLiteHelper.Instance.TableAsync<SubItem>().CountAsync(e => e.SubItemType == ESubItemType.Subscription && e.Url == url) > 0)
+                    duplicateSubscription = true;
+                else
+                    urls.Add(url);
+            }
             if (urls.Count > 0)
             {
                 var chosen = await V2FlashLHost.Current.AskSubscriptionModeAsync(urls);
                 if (chosen is null)
                 {
+                    if (duplicateSubscription) NoticeManager.Instance.Enqueue(DuplicateSubscriptionMessage);
                     return -1;
                 }
                 subscriptionMode = chosen;
@@ -1932,17 +1946,18 @@ public static class ConfigDbHandler
         }
 
         var counter = 0;
+        void MarkDuplicate() => duplicateSubscription = true;
         if (Utils.IsBase64String(strData))
         {
-            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode);
+            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode, MarkDuplicate);
         }
         if (counter < 1)
         {
-            counter = await AddBatchServersCommon(strData, subid, isSub, subscriptionMode);
+            counter = await AddBatchServersCommon(strData, subid, isSub, subscriptionMode, MarkDuplicate);
         }
         if (counter < 1)
         {
-            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode);
+            counter = await AddBatchServersCommon(Utils.Base64Decode(strData), subid, isSub, subscriptionMode, MarkDuplicate);
         }
 
         if (counter < 1)
@@ -2018,6 +2033,10 @@ public static class ConfigDbHandler
             }
         }
 
+        if (duplicateSubscription)
+        {
+            NoticeManager.Instance.Enqueue(DuplicateSubscriptionMessage);
+        }
         return counter;
     }
 
@@ -2177,21 +2196,13 @@ public static class ConfigDbHandler
 
     #region Sub & Group
 
-    /// <summary>
-    /// Add a subscription item from URL
-    /// Creates a new subscription with default settings
-    /// </summary>
-    /// <param name="config">Current configuration</param>
-    /// <param name="url">Subscription URL</param>
-    /// <returns>0 if successful, -1 if failed</returns>
+    public const int DuplicateSubscriptionUrl = -2;
+    public const string DuplicateSubscriptionMessage = "Подписка с этим URL уже добавлена. Измените её тип в редакторе подписки.";
+
+    /// <summary>Add a subscription from URL with default settings.</summary>
+    /// <returns>0 if successful, DuplicateSubscriptionUrl for an existing URL, -1 on failure.</returns>
     public static async Task<int> AddSubItem(string url, SubscriptionMode? subscriptionMode = null)
     {
-        //already exists
-        var count = await SQLiteHelper.Instance.TableAsync<SubItem>().CountAsync(e => e.SubItemType == ESubItemType.Subscription && e.Url == url);
-        if (count > 0)
-        {
-            return 0;
-        }
         SubItem subItem = new()
         {
             Id = string.Empty,
@@ -2233,12 +2244,17 @@ public static class ConfigDbHandler
     /// </summary>
     /// <param name="config">Current configuration</param>
     /// <param name="subItem">Subscription item to add or update</param>
-    /// <returns>0 if successful, -1 if failed</returns>
+    /// <returns>0 if successful, DuplicateSubscriptionUrl for a new item with an existing URL, -1 on failure.</returns>
     public static async Task<int> AddSubItem(SubItem subItem)
     {
         var item = await ConfigDbQuery.GetSubItem(subItem.Id);
         if (item is null)
         {
+            if (subItem.SubItemType == ESubItemType.Subscription && !subItem.Url.IsNullOrEmpty() &&
+                await SQLiteHelper.Instance.TableAsync<SubItem>().CountAsync(e => e.SubItemType == ESubItemType.Subscription && e.Url == subItem.Url) > 0)
+            {
+                return DuplicateSubscriptionUrl;
+            }
             item = subItem;
         }
         else

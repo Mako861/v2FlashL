@@ -124,16 +124,6 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
             : (V2FlashLHost.Current.EgressGuardStatus ?? "Kill Switch (hard) не активен");
     }
 
-    public async Task DisarmHardKillSwitchAsync()
-    {
-        var result = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
-        RefreshEgressGuardStatus();
-        StatusBarViewModel.Instance.RefreshKillSwitchStatus();
-        NoticeManager.Instance.Enqueue(result.Success
-            ? "Kill Switch снят. Трафик идёт через сеть пользователя."
-            : $"Не удалось снять Kill Switch: {result.Msg}");
-    }
-
     #endregion v2FlashL
 
     #region CoreType
@@ -353,9 +343,7 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
             NoticeManager.Instance.Enqueue(ResUI.FillFragmentParameterError);
             return;
         }
-        var needReboot = EnableStatistics != _config.GuiItem.EnableStatistics
-                          || DisplayRealTimeSpeed != _config.GuiItem.DisplayRealTimeSpeed
-                        || EnableDragDropSort != _config.UiItem.EnableDragDropSort
+        var needReboot = EnableDragDropSort != _config.UiItem.EnableDragDropSort
                         || EnableHWA != _config.GuiItem.EnableHWA
                         || CurrentFontFamily != _config.UiItem.CurrentFontFamily;
 
@@ -451,6 +439,15 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         _config.TunModeItem.RouteExcludeAddress = Utils.String2List(TunRouteExcludeAddress);
         _config.TunModeItem.IPv4Address = TunIPv4Address;
         _config.TunModeItem.IPv6Address = TunIPv6Address;
+        if (V2FlashLHost.Current.IsTunOnlyMode)
+        {
+            // Keep persisted TUN settings consistent with the forced safe
+            // envelope used by V2FlashLHostImpl.BuildTunSettings.
+            _config.TunModeItem.AutoRoute = true;
+            _config.TunModeItem.StrictRoute = true;
+            _config.TunModeItem.DnsMode = null;
+            _config.TunModeItem.RouteExcludeAddress = null;
+        }
 
         //coreType
         await SaveCoreType();
@@ -458,6 +455,8 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         if (await ConfigTextHandler.SaveConfig() == 0)
         {
             await AutoStartupHandler.UpdateTask(_config);
+            // Statistics / realtime speed toggles take effect immediately.
+            await StatisticsManager.Instance.Reconfigure(_config);
             AppManager.Instance.Reset();
             if ((!KillSwitchHardEnabled || !KillSwitchEnabled) && V2FlashLHost.Current.IsHardKillSwitchArmed)
             {

@@ -33,7 +33,7 @@
                 Width="100"
                 Margin="{StaticResource MarginLr8}"
                 IsEnabled="{Binding BlShowRuleMode}"
-                ToolTip.Tip="Mihomo mode is fixed to Rule for v2FlashL; use Global/Rules in the status bar.">
+                ToolTip.Tip="Mihomo mode is fixed to Rule for v2Flux; use Global/Rules in the status bar.">
                 <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="x:String">
                         <TextBlock Text="{Binding}" />

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the v2FlashL Avalonia release from the current checkout (no publishing)."""
+"""Build the v2Flux Avalonia release from the current checkout (no publishing)."""
 
 import argparse
 from datetime import datetime, timezone
@@ -21,7 +21,7 @@ from prepare_inputs import LOCK, TARGETS, digest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCE = ROOT / "v2rayN"
-CHANNEL = "Mako861/v2FlashL"
+CHANNEL = "Mako861/v2Flux"
 PROTECTED = ("secrets", ".env", "private", "ssh-keys", "credentials.json", "site-and-bedolaga")
 
 
@@ -123,20 +123,22 @@ def version_info():
     return version, base, base + suffix
 
 
-def publish_project(project, rid, output, *, bundle_native=False):
+def publish_project(project, rid, output, *, bundle_native=False, trim=False):
     flags = ["-p:IncludeNativeLibrariesForSelfExtract=true"] if bundle_native else []
+    if trim:
+        flags += ["-p:PublishTrimmed=true", "-p:TrimMode=partial"]
     subprocess.run(["dotnet", "publish", str(SOURCE / project / f"{project}.csproj"), "-c", "Release",
                     "-r", rid, "--self-contained", "true", "-p:PublishSingleFile=true", "-p:PublishTrimmed=false",
                     "-p:PublishReadyToRun=false", "-nodeReuse:false", "-m:1", "-o", str(output), *flags],
                    cwd=ROOT, check=True)
 
 
-def package(rid, tmp, result, version, base, tag):
+def package(rid, tmp, result, version, base, tag, trim=False):
     root, name, os_name, arch = package_names(rid)
     windows = os_name == "windows"
     out = tmp / root
     helper = tmp / f"helper-{rid}"
-    publish_project("v2rayN.Desktop", rid, out)
+    publish_project("v2rayN.Desktop", rid, out, trim=trim)
     publish_project("AmazTool", rid, helper, bundle_native=True)
     updater = "AmazTool.exe" if windows else "AmazTool"
     shutil.copyfile(helper / updater, out / updater)
@@ -154,7 +156,7 @@ def package(rid, tmp, result, version, base, tag):
             executable = out / filename
             executable.chmod(executable.stat().st_mode | 0o111)
     (out / f"README-{os_name.upper()}.txt").write_text(
-        f"v2FlashL {version} ({os_name}/{arch}), based on v2RayN {base}\n"
+        f"v2Flux {version} ({os_name}/{arch}), based on v2RayN {base}\n"
         f"Extract to a separate directory and run {launch}. Do not start AmazTool manually.\n"
         "User configs and generated diagnostics may contain sensitive data. Do not publish them.\n"
         f"Application source: https://github.com/{CHANNEL}/tree/{tag}\n"
@@ -175,6 +177,18 @@ def package(rid, tmp, result, version, base, tag):
     return dict(name=name, rid=rid, os=os_name, arch=arch, assetRoot=root, size=path.stat().st_size, sha256=digest(path))
 
 
+def release_notes(display, version, base, assets):
+    """Single deterministic release body: one header and one list of ZIPs."""
+    lines = [
+        f"# v2Flux {display} ({version})",
+        "",
+        f"Based on v2RayN {base}. Unzip the package for your OS and CPU into a separate directory.",
+        "",
+    ]
+    lines.extend(f"- `{asset['name']}`" for asset in assets)
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--targets", nargs="+", choices=TARGETS, default=TARGETS)
@@ -182,6 +196,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=ROOT / "artifacts/release-cache")
     parser.add_argument("--require-tag", action="store_true", help="Require clean HEAD at v<Version> and all four targets")
     parser.add_argument("--expect-tag", help="Require the specified tag to equal v<Version>")
+    parser.add_argument("--trim", action="store_true", help="Experimental: publish with PublishTrimmed=partial (smaller ZIP, lower RSS; needs smoke)")
     parser.add_argument("--verify-zip", nargs=2, metavar=("RID", "ZIP"))
     args = parser.parse_args()
     try:
@@ -217,15 +232,17 @@ def main():
             assets = [package(rid, tmp, result, version, base, tag) for rid in args.targets]
             if snapshot() != (commit, status):
                 raise ValueError("checkout changed while building")
-            manifest = dict(product="v2FlashL", version=version, displayVersion=display, tag=tag, commit=commit,
+            manifest = dict(product="v2Flux", version=version, displayVersion=display, tag=tag, commit=commit,
                             dirty=bool(status), base=f"v2RayN {base}", license="GPL-3.0", channel=CHANNEL,
                             inputs={"lockSha256": digest(LOCK)}, assets=assets,
                             builtAt=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
             (result / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
             (result / "SHA256SUMS.txt").write_text("".join(f"{a['sha256']}  {a['name']}\n" for a in assets), encoding="utf-8")
-            (result / "RELEASE_NOTES.md").write_text(f"# v2FlashL {display} ({version})\n\n"
-                f"Based on v2RayN {base}. Unzip the package for your OS and CPU into a separate directory.\n\n"
-                "".join(f"- `{a['name']}`\n" for a in assets), encoding="utf-8")
+            (result / "RELEASE_NOTES.md").write_text(release_notes(display, version, base, assets), encoding="utf-8")
+            # The handoff must be publishable from Windows where gh is
+            # authenticated; include the publisher itself so a build cannot
+            # produce a directory without it.
+            shutil.copy2(HERE / "publish.py", result / "publish.py")
             result.rename(dist)
         print(f"Release files: {dist}")
     except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:

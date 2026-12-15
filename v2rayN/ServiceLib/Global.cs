@@ -5,7 +5,7 @@ public class Global
     // Technical identifier used for the existing data directory; do not rebrand it.
     // App updates are served from V2FlashLConstants.UpdateRepository (fork), not upstream.
     public const string AppName = "v2rayN";
-    public const string DisplayName = "v2FlashL";
+    public const string DisplayName = "v2Flux";
     public const string GithubUrl = "https://github.com";
     public const string GithubApiUrl = "https://api.github.com/repos";
     public const string GeoUrl = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/{0}.dat";

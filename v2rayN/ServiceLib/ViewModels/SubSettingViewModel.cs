@@ -160,7 +160,11 @@ public partial class SubSettingViewModel : MyReactiveObject
             {
                 var item = SubItems[i];
                 item.Sort = (i + 1) * 10;
-                await ConfigDbHandler.AddSubItem(item);
+                var result = await ConfigDbHandler.AddSubItem(item);
+                if (result == ConfigDbHandler.DuplicateSubscriptionUrl)
+                    NoticeManager.Instance.Enqueue(ConfigDbHandler.DuplicateSubscriptionMessage);
+                else if (result != 0)
+                    NoticeManager.Instance.Enqueue(ResUI.OperationFailed);
             }
             IsModified = true;
         }

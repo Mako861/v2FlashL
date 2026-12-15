@@ -56,10 +56,13 @@ public class SubscriptionHandler(
                 var result = await processor.DownloadAllSubscriptions();
 
                 // Process download result
-                if (await ProcessDownloadResult(item.Id, result, hashCode))
+                var imported = await ProcessDownloadResult(item.Id, result, hashCode);
+                if (imported)
                 {
                     successCount++;
                 }
+                ManagedSubscriptionDownload.NotifyFallback(processor.UsedFallback, imported,
+                    NoticeManager.Instance.SendMessageAndEnqueue);
 
                 await updateFunc?.Invoke(false, "-------------------------------------------------------");
             }
@@ -124,77 +127,51 @@ public class SubscriptionHandler(
 
     private class SubscriptionHandlerProcessor : IDisposable
     {
-        private readonly DownloadService[] _downloadServices;
+        private readonly Dictionary<string, DownloadService> _downloadServices = new(StringComparer.Ordinal);
         private readonly SubscriptionHandler _handler;
         private readonly SubItem _item;
+        public bool UsedFallback { get; private set; }
 
         public SubscriptionHandlerProcessor(SubscriptionHandler handler, SubItem item)
         {
             _handler = handler;
             _item = item;
-            _downloadServices = CreateDownloadHandler();
         }
 
-        private DownloadService[] CreateDownloadHandler()
+        private DownloadService CreateDownloadHandler(string userAgent)
         {
             if (!HttpRequestHeadersHelper.TryParse(_item.RequestHeaders, out var requestHeaders))
             {
                 throw new FormatException(ResUI.SubRequestHeadersInvalid);
             }
 
-            var userAgent = _item.UserAgent.IsNullOrEmpty() ? V2FlashLConstants.UserAgentV2RayN : _item.UserAgent;
-            //var proxyDownloadService = new DownloadService
-            //{
-            //    GetHandlerFunc = () =>
-            //        HttpRequestHeadersHelper.CreateHandler(HttpClientHelper.Instance.ProxyHandler, userAgent, "*/*",
-            //            requestHeaders),
-            //};
-            //var directDownloadService = new DownloadService
-            //{
-            //    GetHandlerFunc = () =>
-            //        HttpRequestHeadersHelper.CreateHandler(HttpClientHelper.Instance.DirectHandler, userAgent, "*/*",
-            //            requestHeaders),
-            //};
-            //return _handler._blProxy
-            //    ? [
-            //        proxyDownloadService,
-            //    directDownloadService,
-            //    ]
-            //    : [
-            //        directDownloadService,
-            //    proxyDownloadService,
-            //    ];
+            // Managed negotiation owns the User-Agent even if a custom header was saved.
+            if (_item.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            {
+                requestHeaders.Remove("User-Agent");
+            }
             var handler = HttpClientHelper.Instance.CreateFallbackHandler(_handler._blProxy, new());
             var headersHandler = HttpRequestHeadersHelper.CreateHandler(handler, userAgent, "*/*", requestHeaders);
-            return
-            [
-                new DownloadService
-                {
-                    Handler = headersHandler,
-                    DisposeHandler = true,
-                },
-            ];
+            return new DownloadService { Handler = headersHandler, DisposeHandler = true };
         }
 
         private async Task<string> DownloadSubscriptionContent(string url)
         {
-            //var result = await downloadServices[0].TryDownloadString(url);
+            var userAgent = _item.UserAgent.IsNullOrEmpty() ? V2FlashLConstants.UserAgentV2RayN : _item.UserAgent;
+            var result = await ManagedSubscriptionDownload.Download(url,
+                _item.PreSocksPort == V2FlashLConstants.PreSocksSentinel, userAgent, DownloadWithAgent);
+            UsedFallback |= result.UsedFallback;
+            return result.Content;
 
-            //// try other ways
-            //if (result.IsNullOrEmpty())
-            //{
-            //    result = await downloadServices[1].TryDownloadString(url);
-            //}
-            foreach (var downloadService in _downloadServices)
+            async Task<string> DownloadWithAgent(string address, string agent)
             {
-                var result = await downloadService.TryDownloadString(url);
-                if (!result.IsNullOrEmpty())
+                if (!_downloadServices.TryGetValue(agent, out var service))
                 {
-                    return result;
+                    service = CreateDownloadHandler(agent);
+                    _downloadServices.Add(agent, service);
                 }
+                return await service.TryDownloadString(address);
             }
-
-            return string.Empty;
         }
 
         public async Task<string> DownloadAllSubscriptions()
@@ -320,7 +297,7 @@ public class SubscriptionHandler(
 
         public void Dispose()
         {
-            foreach (var downloadService in _downloadServices)
+            foreach (var downloadService in _downloadServices.Values)
             {
                 downloadService.Dispose();
             }

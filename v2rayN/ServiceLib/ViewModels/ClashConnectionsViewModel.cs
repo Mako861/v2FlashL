@@ -80,6 +80,9 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
         var dtNow = DateTime.Now;
         var lstModel = new List<ClashConnectionModel>();
         var seen = new HashSet<string>();
+        // ReplaceRange resets the collection; keep the selected connection by Id
+        // so the detail panel and close-one action survive the 2s refresh.
+        var selectedId = SelectedSource?.Id;
         foreach (var item in connections ?? [])
         {
             if (item.metadata == null)
@@ -98,13 +101,15 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
             }
             var host = hostSb.ToString();
 
-            // Mihomo returns the rule type in `rule` and the matched value in
-            // `rulePayload`; show both so ProcessPathWildcard/GeoIP/IPCIDR are
-            // not truncated to a bare matcher name.
-            var rule = string.IsNullOrWhiteSpace(item.rulePayload)
-                ? item.rule
-                : $"{item.rule}({item.rulePayload})";
-            var chains = string.Join(" / ", item.chains ?? []);
+            // Mihomo returns only the rule type in `rule` and the payload in
+            // `rulePayload`; Format joins them and drops the redundant outer
+            // parentheses of AND/OR/NOT/SubRules so the full matched rule is shown.
+            var rule = ClashRuleFormatter.Format(item.rule, item.rulePayload);
+            var ruleHint = ClashRuleFormatter.Hint(item.rule) ?? string.Empty;
+            // Mihomo returns chains leaf-to-root; show them root-to-leaf like Clash Verge.
+            var chainList = (item.chains ?? []).ToList();
+            chainList.Reverse();
+            var chains = string.Join(" / ", chainList);
             var process = string.IsNullOrWhiteSpace(meta.process)
                 ? Path.GetFileName(meta.processPath ?? string.Empty)
                 : meta.process;
@@ -140,9 +145,11 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
                 Elapsed = elapsed.ToString(@"hh\:mm\:ss"),
                 ElapsedText = FormatElapsed(elapsed),
                 Rule = rule,
+                RuleHint = ruleHint,
                 Chains = chains,
                 Process = process,
                 ProcessPath = processPath,
+                ProcessDetail = string.IsNullOrWhiteSpace(processPath) ? process : processPath,
                 Source = source,
                 Destination = destination,
                 DestinationPort = meta.destinationPort,
@@ -158,6 +165,10 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
         }
 
         ConnectionItems.ReplaceRange(lstModel);
+        if (selectedId is not null)
+        {
+            SelectedSource = lstModel.FirstOrDefault(x => x.Id == selectedId);
+        }
         await Task.CompletedTask;
     }
 

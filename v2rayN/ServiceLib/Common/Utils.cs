@@ -790,51 +790,34 @@ public class Utils
 
     #region Speed Test
 
-    private static bool PortInUse(int port)
-    {
-        try
-        {
-            var (lstIpEndPoints, lstTcpConns) = GetActiveNetworkInfo();
+    /// <summary>
+    /// Returns whether the port is occupied by a TCP/UDP listener or a TCP
+    /// connection that still owns the local port. Port 0 and out-of-range
+    /// values return false. See <see cref="PortUtils.IsPortInUse" />.
+    /// </summary>
+    public static bool IsPortInUse(int port) => PortUtils.IsPortInUse(port);
 
-            if (lstIpEndPoints?.FindIndex(it => it.Port == port) >= 0)
-            {
-                return true;
-            }
+    /// <summary>
+    /// Waits until the port is free or the timeout elapses. Polls every
+    /// ~150 ms and returns false on timeout (never throws).
+    /// </summary>
+    public static Task<bool> WaitForPortFreeAsync(int port, TimeSpan timeout, CancellationToken cancellationToken = default)
+        => PortUtils.WaitForPortFreeAsync(port, timeout, cancellationToken);
 
-            if (lstTcpConns?.FindIndex(it => it.LocalEndPoint.Port == port) >= 0)
-            {
-                return true;
-            }
-        }
-        catch (Exception ex)
-        {
-            Logging.SaveLog(_tag, ex);
-        }
+    /// <summary>
+    /// Waits until all ports are free or the timeout elapses. Polls every
+    /// ~150 ms and returns false on timeout (never throws).
+    /// </summary>
+    public static Task<bool> WaitForPortsFreeAsync(IEnumerable<int> ports, TimeSpan timeout, CancellationToken cancellationToken = default)
+        => PortUtils.WaitForPortsFreeAsync(ports, timeout, cancellationToken);
 
-        return false;
-    }
-
+    /// <summary>
+    /// Returns <paramref name="defaultPort" /> when it is free for TCP and UDP,
+    /// otherwise a free OS-assigned port. Never returns a port that is known to
+    /// be occupied. See <see cref="PortUtils.GetFreePort" />.
+    /// </summary>
     public static int GetFreePort(int defaultPort)
-    {
-        try
-        {
-            if (!PortInUse(defaultPort))
-            {
-                return defaultPort;
-            }
-
-            TcpListener l = new(IPAddress.Loopback, 0);
-            l.Start();
-            var port = ((IPEndPoint)l.LocalEndpoint).Port;
-            l.Stop();
-            return port;
-        }
-        catch
-        {
-        }
-
-        return 59090;
-    }
+        => PortUtils.GetFreePort(defaultPort);
 
     public static (List<IPEndPoint> endpoints, List<TcpConnectionInformation> connections) GetActiveNetworkInfo()
     {
@@ -928,8 +911,8 @@ public class Utils
         try
         {
             return blFull
-                ? $"{Global.DisplayName} - V{GetVersionInfo()} - {RuntimeInformation.ProcessArchitecture}"
-                : $"{Global.DisplayName}/{GetVersionInfo()}";
+                ? $"{Global.DisplayName} - V{GetDisplayVersion()} - {RuntimeInformation.ProcessArchitecture}"
+                : $"{Global.DisplayName}/{GetDisplayVersion()}";
         }
         catch (Exception ex)
         {
@@ -939,11 +922,32 @@ public class Utils
         return Global.DisplayName;
     }
 
+    /// <summary>
+    /// Human-readable product version: four-part builds use the
+    /// <c>8.0.5-06</c> form, three-part builds stay as-is. The window title and
+    /// diagnostics must show the mod revision, not only the upstream base
+    /// version, so a plain ToString(3) is not enough here.
+    /// </summary>
+    public static string GetDisplayVersion()
+    {
+        var full = GetVersionInfoFull();
+        return SemanticVersion.TryParse(full, out var version) && version is not null
+            ? version.ToDisplayVersionString()
+            : full;
+    }
+
     public static string GetVersionInfo()
     {
         try
         {
-            return Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(3) ?? "0.0";
+            var version = Assembly.GetExecutingAssembly()?.GetName()?.Version;
+            if (version is null)
+            {
+                return "0.0";
+            }
+            // AssemblyVersion carries the mod revision in the fourth part; keep
+            // it visible instead of cutting the version down to three parts.
+            return version.Revision > 0 ? version.ToString(4) : version.ToString(3);
         }
         catch (Exception ex)
         {

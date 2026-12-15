@@ -111,7 +111,9 @@ public class TaskManager
             });
             await handler.UpdateProcess(item.Id);
             item.UpdateTime = updateTime;
-            await ConfigDbHandler.AddSubItem(item);
+            var saveResult = await ConfigDbHandler.AddSubItem(item);
+            if (saveResult != 0)
+                Logging.SaveLog($"Could not save subscription update time. Result: {saveResult}");
             await Task.Delay(1000);
         }
     }

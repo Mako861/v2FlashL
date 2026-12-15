@@ -1,3 +1,4 @@
+using ServiceLib.Manager;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
@@ -139,6 +140,23 @@ public class HostTests
     }
 
     [Test]
+    public async Task SanitizeArchiveJsonMasksTransportHeadersAndCertificateKeys()
+    {
+        const string input = """
+            {"outbounds":[{"streamSettings":{
+              "wsSettings":{"headers":{"Authorization":"Bearer hdr-secret","Cookie":["sid=cookie-secret"],"user":"hdr-user-secret","username":"hdr-username-secret"}},
+              "tlsSettings":{"certificates":[{"certificate":["public-cert"],"key":["pem-key-secret"]}]}
+            }}]}
+            """;
+        var sanitized = V2FlashLHostImpl.SanitizeArchiveContent("config", input);
+
+        await Assert.That(sanitized).DoesNotContain("hdr-secret").And.DoesNotContain("cookie-secret").And.DoesNotContain("pem-key-secret")
+            .And.DoesNotContain("hdr-user-secret").And.DoesNotContain("hdr-username-secret");
+        await Assert.That(sanitized).Contains("public-cert");
+        await Assert.That(JsonNode.Parse(sanitized)).IsNotNull();
+    }
+
+    [Test]
     public async Task SanitizeArchiveYamlMasksCredentialsWithoutChangingLayout()
     {
         var input = """
@@ -198,7 +216,7 @@ public class HostTests
     }
 
     [Test]
-    public async Task ReloadKeepsRunningCredentialsUntilTheCandidateStarts()
+    public async Task ReloadKeepsStableControllerCredentialsAcrossCandidates()
     {
         var source = Path.Combine(Path.GetTempPath(), $"v2flashl-reload-{Guid.NewGuid():N}.json");
         var oldConfig = ConfigState.Instance.Current;
@@ -241,7 +259,10 @@ public class HostTests
 
             var (candidate, candidateState, candidateYaml) = await PrepareCandidate();
             var candidateSecret = candidateState.ControllerSecret!;
-            await Assert.That(candidateSecret).IsNotEqualTo(firstSecret);
+            // One random controller secret per app run: Mihomo ignores a
+            // changed secret during hot reload, so the candidate must keep the
+            // running secret for in-place mode/rules/profile switches.
+            await Assert.That(candidateSecret).IsEqualTo(firstSecret);
             await Assert.That(candidateYaml).Contains($"secret: '{candidateSecret}'");
             await Assert.That(candidateYaml).Contains(endpoint);
             await Assert.That(host.ClashControllerSecret).IsEqualTo(firstSecret);
@@ -446,6 +467,137 @@ public class HostTests
             await Assert.That(host.IsHardKillSwitchArmed).IsFalse();
         });
 
+    [Test]
+    public Task TunLostArmsTheGuardWhenHardEnabled()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            await host.OnCoreFailedAsync("tun-lost");
+            await host.OnCoreStoppedAsync();
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+            await Assert.That(guard.IsArmed).IsTrue();
+            await host.DisarmHardKillSwitchAsync();
+        });
+
+    [Test]
+    public Task NonArmFailureKeepsAnAlreadyArmedGuardAndDoesNotArmWhenIdle()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            // start-failed before any tunnel exists must not arm a new guard.
+            await host.OnCoreFailedAsync("start-failed");
+            await Assert.That(guard.ArmCalls).IsEqualTo(0);
+            await Assert.That(guard.IsArmed).IsFalse();
+
+            // Once armed by a real failure, an unstable start/rejected reload
+            // must not disarm it.
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.IsArmed).IsTrue();
+            var disarms = guard.DisarmCalls;
+            await host.OnCoreFailedAsync("start-failed");
+            await Assert.That(guard.IsArmed).IsTrue();
+            await Assert.That(guard.DisarmCalls).IsEqualTo(disarms);
+            await host.OnCoreFailedAsync("unstable-start");
+            await Assert.That(guard.IsArmed).IsTrue();
+            await Assert.That(guard.DisarmCalls).IsEqualTo(disarms);
+            await host.DisarmHardKillSwitchAsync();
+        });
+
+    [Test]
+    public Task StartingNonManagedProfileClearsAnArmedGuard()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            await host.OnCoreFailedAsync(UnexpectedExit);
+            await Assert.That(guard.IsArmed).IsTrue();
+            await host.OnCoreStartedAsync(null);
+            await Assert.That(guard.IsArmed).IsFalse();
+        });
+
+    [Test]
+    public Task TransitionGuardArmsOnlyWhenHardEnabledAndSurvivesStopUntilSuccess()
+        => WithTestGuardAsync(async (host, guard, settings) =>
+        {
+            var armed = await host.ArmTransitionGuardAsync();
+            await Assert.That(armed.Success).IsTrue();
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+            await Assert.That(guard.IsArmed).IsTrue();
+
+            // StopPair during a full reload must keep the transition guard...
+            await host.OnCoreStoppedAsync();
+            await Assert.That(guard.IsArmed).IsTrue();
+
+            // ...and a successful start (managed or stock) removes it.
+            await host.OnCoreStartedAsync(null);
+            await Assert.That(guard.IsArmed).IsFalse();
+
+            // Soft mode never arms a transition guard.
+            settings.KillSwitchEnabled = false;
+            var soft = await host.ArmTransitionGuardAsync();
+            await Assert.That(soft.Success).IsTrue();
+            await Assert.That(guard.ArmCalls).IsEqualTo(1);
+            await Assert.That(guard.IsArmed).IsFalse();
+        });
+
+    [Test]
+    public Task TransitionGuardFailureIsReportedAndKeepsTheOldPairSafe()
+        => WithTestGuardAsync(async (host, guard, _) =>
+        {
+            guard.FailArm = true;
+            var result = await host.ArmTransitionGuardAsync();
+            await Assert.That(result.Success).IsFalse();
+            await Assert.That(result.Msg!).Contains("test arm failed");
+            await Assert.That(guard.IsArmed).IsFalse();
+        });
+
+    [Test]
+    public async Task ShowErrorAsyncInvokesTheRegisteredDialogHandler()
+    {
+        var oldHandler = V2FlashLHostImpl.ErrorDialogHandler;
+        string? shown = null;
+        try
+        {
+            V2FlashLHostImpl.ErrorDialogHandler = message =>
+            {
+                shown = message;
+                return Task.CompletedTask;
+            };
+            var host = new V2FlashLHostImpl(new PlanStore());
+            await host.ShowErrorAsync("hot-switch failed");
+        }
+        finally
+        {
+            V2FlashLHostImpl.ErrorDialogHandler = oldHandler;
+        }
+        await Assert.That(shown).IsEqualTo("hot-switch failed");
+    }
+
+    [Test]
+    public async Task ConfigRollbackRestorePutsTheOldConfigBackBeforeRestart()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"v2fl-rollback-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var target = Path.Combine(dir, "config.yaml");
+        var candidate = Path.Combine(dir, "config.candidate");
+        try
+        {
+            await File.WriteAllTextAsync(target, "old-config");
+            var rollback = new CoreManager.ConfigRollback(target);
+            await File.WriteAllTextAsync(candidate, "new-config");
+            rollback.InstallCandidate(candidate);
+            await Assert.That(await File.ReadAllTextAsync(target)).IsEqualTo("new-config");
+
+            await Assert.That(rollback.Restore()).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(target)).IsEqualTo("old-config");
+
+            // Finish(false) after a successful restore must not delete the
+            // restored old config.
+            rollback.Finish(started: false);
+            await Assert.That(await File.ReadAllTextAsync(target)).IsEqualTo("old-config");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
     private static async Task WithTestGuardAsync(Func<V2FlashLHostImpl, TestGuard, V2FlashLItem, Task> test)
     {
         var oldConfig = ConfigState.Instance.Current;
@@ -473,6 +625,7 @@ public class HostTests
         public Func<Task>? BeforeArm { get; set; }
         public Func<Task>? BeforeDisarm { get; set; }
         public bool FailDisarm { get; set; }
+        public bool FailArm { get; set; }
 
         public async Task<EgressGuardResult> RecoverStaleAsync()
         {
@@ -484,6 +637,7 @@ public class HostTests
         {
             ArmCalls++;
             if (BeforeArm is not null) await BeforeArm();
+            if (FailArm) return EgressGuardResult.Failure("test arm failed");
             IsArmed = true;
             return EgressGuardResult.Success();
         }

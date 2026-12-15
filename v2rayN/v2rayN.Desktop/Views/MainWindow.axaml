@@ -9,7 +9,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:resx="clr-namespace:ServiceLib.Resx;assembly=ServiceLib"
     xmlns:vms="clr-namespace:ServiceLib.ViewModels;assembly=ServiceLib"
-    Title="v2FlashL"
+    Title="v2Flux"
     Width="1200"
     Height="800"
     MinWidth="600"
@@ -98,15 +98,20 @@
                         <MenuItem x:Name="menuOpenTheFileLocation" Header="{x:Static resx:ResUI.menuOpenTheFileLocation}" />
                     </MenuItem>
 
-                    <MenuItem x:Name="menuV2FlashL" Header="v2FlashL">
+                    <MenuItem x:Name="menuV2FlashL" Header="v2Flux">
                         <MenuItem x:Name="menuV2FlashLRules" Header="Rules" />
                         <MenuItem x:Name="menuV2FlashLGlobalRules" Header="Правила для Global" />
+                        <Separator />
+                        <MenuItem x:Name="menuV2FlashLShowMihomo" Header="Показать загруженный конфиг Mihomo" />
+                        <MenuItem x:Name="menuV2FlashLShowXray" Header="Показать загруженный конфиг Xray" />
                         <Separator />
                         <MenuItem x:Name="menuV2FlashLDiagnosticLog" Header="Diagnostic log" />
                         <MenuItem
                             x:Name="menuV2FlashLVpnDiagnostics"
                             Header="VPN diagnostics (Windows)"
                             IsVisible="{Binding BlIsWindows}" />
+                        <Separator />
+                        <MenuItem x:Name="menuV2FlashLDisarmKillSwitch" Header="Снять Kill Switch сейчас" />
                     </MenuItem>
 
                     <MenuItem x:Name="menuHelp" Header="{x:Static resx:ResUI.menuHelp}">
@@ -116,9 +121,10 @@
                         <MenuItem x:Name="menuV2FlashLKillSwitchHelp" Header="Kill Switch — справка" />
                         <MenuItem x:Name="menuV2FlashLRulesHelp" Header="Редактор правил" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLGitHub" Header="GitHub v2FlashL" />
+                        <MenuItem x:Name="menuV2FlashLGitHub" Header="GitHub v2Flux" />
                         <MenuItem x:Name="menuV2RayNGitHub" Header="v2RayN (GitHub)" />
                         <Separator />
+                        <MenuItem x:Name="menuAbout" Header="О программе" />
                     </MenuItem>
 
                     <MenuItem x:Name="menuReload" Header="{x:Static resx:ResUI.menuReload}" />
@@ -136,29 +142,65 @@
                     IsVisible="False" />
             </DockPanel>
 
+            <!-- Slim full-width status strip with centered content: fills the
+                 horizontal band (no empty side gaps) while staying compact. -->
             <Border
                 x:Name="healthBanner"
-                Margin="8,0,8,6"
+                Margin="8,0,8,4"
+                Background="{DynamicResource SemiColorFill1}"
                 BorderBrush="{DynamicResource SemiColorBorder}"
                 BorderThickness="1"
-                Background="{DynamicResource SemiColorFill1}"
-                CornerRadius="6"
+                CornerRadius="8"
                 DockPanel.Dock="Top"
                 ToolTip.Tip="{Binding StatusBarViewModel.HealthTooltip}">
-                <Grid ColumnDefinitions="4,*">
-                    <Border
-                        Grid.Column="0"
-                        Background="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}}"
-                        CornerRadius="6,0,0,6" />
-                    <TextBlock
-                        Grid.Column="1"
-                        Margin="10,6,12,6"
-                        VerticalAlignment="Center"
-                        FontSize="13"
-                        FontWeight="Medium"
-                        Foreground="{DynamicResource SemiColorText0}"
-                        Text="{Binding StatusBarViewModel.HealthText}"
-                        TextWrapping="Wrap" />
+                <Grid RowDefinitions="Auto,Auto">
+                    <Grid Margin="12,4" ColumnDefinitions="*,Auto,*">
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="1">
+                            <StackPanel IsVisible="{Binding BlReloadEnabled}">
+                                <StackPanel IsVisible="{Binding !StatusBarViewModel.IsHealthBusy}" Spacing="1" HorizontalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
+                                        <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                            <Ellipse Fill="{DynamicResource SemiColorDanger}" IsVisible="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}, ConverterParameter=error}" />
+                                            <Ellipse Fill="{DynamicResource SemiColorWarning}" IsVisible="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}, ConverterParameter=warning}" />
+                                            <Ellipse Fill="{DynamicResource SemiColorSuccess}" IsVisible="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}, ConverterParameter=success}" />
+                                            <Ellipse Fill="{DynamicResource SemiColorInformation}" IsVisible="{Binding StatusBarViewModel.HealthText, Converter={StaticResource HealthToBrush}, ConverterParameter=info}" />
+                                        </Grid>
+                                        <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" VerticalAlignment="Center" Text="{Binding StatusBarViewModel.HealthTitle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        <Border Padding="5,1" VerticalAlignment="Center" Background="{DynamicResource SemiColorFill2}" CornerRadius="7" IsVisible="{Binding StatusBarViewModel.EnableTun}">
+                                            <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText1}" Text="TUN" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock FontSize="11" Foreground="{DynamicResource SemiColorText2}" MaxWidth="520" MaxLines="1" HorizontalAlignment="Center" Text="{Binding StatusBarViewModel.HealthDetail}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                </StackPanel>
+                                <StackPanel IsVisible="{Binding StatusBarViewModel.IsHealthBusy}" Spacing="1" HorizontalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
+                                        <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                            <Ellipse Fill="{DynamicResource SemiColorInformation}" IsVisible="True" />
+                                        </Grid>
+                                        <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" VerticalAlignment="Center" Text="Немного подождите…" TextWrapping="NoWrap" />
+                                        <Border Padding="5,1" VerticalAlignment="Center" Background="{DynamicResource SemiColorFill2}" CornerRadius="7" IsVisible="{Binding StatusBarViewModel.EnableTun}">
+                                            <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText1}" Text="TUN" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock FontSize="11" Foreground="{DynamicResource SemiColorText2}" MaxWidth="520" MaxLines="1" HorizontalAlignment="Center" Text="{Binding StatusBarViewModel.HealthBusyDetail}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel IsVisible="{Binding !BlReloadEnabled}" Spacing="1" HorizontalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Center">
+                                    <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                        <Ellipse Fill="{DynamicResource SemiColorInformation}" IsVisible="True" />
+                                    </Grid>
+                                    <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" VerticalAlignment="Center" Text="Немного подождите…" TextWrapping="NoWrap" />
+                                    <Border Padding="5,1" VerticalAlignment="Center" Background="{DynamicResource SemiColorFill2}" CornerRadius="7" IsVisible="{Binding StatusBarViewModel.EnableTun}">
+                                        <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText1}" Text="TUN" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock FontSize="11" Foreground="{DynamicResource SemiColorText2}" MaxWidth="520" MaxLines="1" HorizontalAlignment="Center" Text="Запускаем или перезапускаем VPN…" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    <ProgressBar Grid.Row="1" Height="2" Margin="10,0" IsIndeterminate="True" IsVisible="{Binding !BlReloadEnabled}" />
+                    <ProgressBar Grid.Row="1" Height="2" Margin="10,0" IsIndeterminate="True" IsVisible="{Binding StatusBarViewModel.IsHealthBusy}" />
                 </Grid>
             </Border>
 

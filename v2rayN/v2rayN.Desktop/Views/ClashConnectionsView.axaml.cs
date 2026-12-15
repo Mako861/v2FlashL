@@ -1,3 +1,5 @@
+using v2rayN.Desktop.Common;
+
 namespace v2rayN.Desktop.Views;
 
 public partial class ClashConnectionsView : ReactiveUserControl<ClashConnectionsViewModel>
@@ -12,6 +14,8 @@ public partial class ClashConnectionsView : ReactiveUserControl<ClashConnections
         _config = ConfigTextHandler.Config;
 
         btnAutofitColumnWidth.Click += BtnAutofitColumnWidth_Click;
+        btnCopySelectedRule.Click += CopyRule_Click;
+        menuCopyRule.Click += CopyRule_Click;
 
         this.WhenActivated(disposables =>
         {
@@ -55,6 +59,13 @@ public partial class ClashConnectionsView : ReactiveUserControl<ClashConnections
         }
     }
 
+    private async void CopyRule_Click(object? sender, RoutedEventArgs e)
+    {
+        var rule = ViewModel?.SelectedSource?.Rule;
+        if (string.IsNullOrWhiteSpace(rule)) return;
+        await AvaUtils.SetClipboardData(this, rule);
+    }
+
     private void btnClose_Click(object? sender, RoutedEventArgs e)
     {
         ViewModel?.ClashConnectionClose(false);
@@ -89,7 +100,12 @@ public partial class ClashConnectionsView : ReactiveUserControl<ClashConnections
                         }
                         else
                         {
-                            item2.Width = new DataGridLength(item.Width, DataGridLengthUnitType.Pixel);
+                            // Old configs may store a narrow Rule column from a
+                            // previous version; never restore it below the minimum
+                            // that still shows the ellipsis + tooltip and keeps the
+                            // detail strip readable.
+                            var width = item.Name == "Rule" ? Math.Max(item.Width, 320) : item.Width;
+                            item2.Width = new DataGridLength(width, DataGridLengthUnitType.Pixel);
                             item2.DisplayIndex = displayIndex++;
                         }
                     }

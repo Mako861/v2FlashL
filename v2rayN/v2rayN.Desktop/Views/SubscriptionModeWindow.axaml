@@ -24,9 +24,9 @@
         </StackPanel>
         <StackPanel Spacing="12">
             <TextBlock FontSize="18" FontWeight="SemiBold" Text="Выберите режим подписки" />
-            <TextBlock Text="Импортировать ссылки в стандартном формате v2RayN или как v2FlashL (TUN-only)." TextWrapping="Wrap" />
+            <TextBlock Text="Импортировать ссылки в стандартном формате v2RayN или как v2Flux (TUN-only)." TextWrapping="Wrap" />
             <RadioButton Content="v2RayN" GroupName="SubscriptionMode" IsChecked="{Binding IsV2RayN, Mode=TwoWay}" />
-            <RadioButton Content="v2FlashL" GroupName="SubscriptionMode" IsChecked="{Binding IsV2FlashL, Mode=TwoWay}" />
+            <RadioButton Content="v2Flux" GroupName="SubscriptionMode" IsChecked="{Binding IsV2FlashL, Mode=TwoWay}" />
         </StackPanel>
     </DockPanel>
 </Window>

@@ -151,7 +151,7 @@ public static class KillSwitchRuleBuilder
     public static string BuildPfRules(EgressGuardOptions options)
     {
         var builder = new StringBuilder();
-        builder.AppendLine("# v2FlashL hard kill switch");
+        builder.AppendLine("# v2Flux hard kill switch");
         // Permit rules come first and the catch-all block is quick, so the
         // anchor result is final and cannot be overridden by later main rules
         // (pf uses last-match semantics).

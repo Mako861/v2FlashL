@@ -6,7 +6,14 @@ namespace v2rayN.Desktop.Common;
 
 internal class UI
 {
-    private static readonly string caption = Global.AppName;
+    private static readonly string caption = Global.DisplayName;
+
+    public static async Task ShowInfo(string msg)
+    {
+        var owner = WindowDialog.TryGetOwnerWindow();
+        var box = new MessageBoxDialog(caption, msg, showCancel: false);
+        await box.ShowDialog(owner);
+    }
 
     public static async Task<ButtonResult> ShowYesNo(string msg)
     {

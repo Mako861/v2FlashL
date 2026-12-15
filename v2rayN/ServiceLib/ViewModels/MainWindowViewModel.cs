@@ -337,10 +337,10 @@ public partial class MainWindowViewModel : MyReactiveObject
         await CertPemManager.Instance.Init(_config);
         TaskManager.Instance.RegUpdateTask(_config, UpdateTaskHandler);
 
-        if (_config.GuiItem.EnableStatistics || _config.GuiItem.DisplayRealTimeSpeed)
-        {
-            await StatisticsManager.Instance.Init(_config, UpdateStatisticsHandler);
-        }
+        // Always register the statistics callback; collectors start only when
+        // EnableStatistics / DisplayRealTimeSpeed are enabled, and can be
+        // switched on/off later without restarting the application.
+        await StatisticsManager.Instance.Init(_config, UpdateStatisticsHandler);
         await RefreshServersDispatcherAsync();
 
         await Reload(true);
@@ -684,7 +684,13 @@ public partial class MainWindowViewModel : MyReactiveObject
                     TabMainSelectedIndex = 0;
                 }
             });
+            var previousIndexId = _config.IndexId;
             var profileItem = await ConfigTextHandler.GetDefaultServer();
+            if (_config.IndexId != previousIndexId)
+            {
+                // GetDefaultServer can select a fallback outside a list refresh.
+                await RefreshServersDispatcherAsync();
+            }
             if (profileItem == null)
             {
                 NoticeManager.Instance.Enqueue("Активный профиль не выбран. Выберите профиль и нажмите Reload.");
@@ -697,7 +703,7 @@ public partial class MainWindowViewModel : MyReactiveObject
                 // TUN is intentionally off at startup. Do not auto-start a
                 // managed profile and do not show a misleading configuration
                 // error; the user starts it explicitly.
-                NoticeManager.Instance.SendMessageEx("TUN выключен. Запустите v2FlashL-профиль или включите TUN.");
+                NoticeManager.Instance.SendMessageEx("TUN выключен. Запустите v2Flux-профиль или включите TUN.");
                 return;
             }
             if (managedProfile && !_config.TunModeItem.EnableTun)
@@ -723,15 +729,22 @@ public partial class MainWindowViewModel : MyReactiveObject
                     return false;
                 }
                 await SysProxyHandler.UpdateSysProxy(_config, false);
-                await Task.Delay(1000);
                 return true;
             });
             if (!coreStarted)
             {
                 return;
             }
+            if (_config.IndexId == profileItem.IndexId)
+            {
+                await ConfigTextHandler.ResetDefaultServer();
+            }
+            // The availability probe runs in the background after the cores
+            // are already considered started; it must not hold Reload (and the
+            // "wait" banner) for a full second on every switch.
             RxSchedulers.MainThreadScheduler.Schedule(async () =>
             {
+                await Task.Delay(1000);
                 var result = await StatusBarViewModel.TestServerAvailability();
                 if (result == null || profileItem.IndexId.IsNullOrEmpty())
                 {

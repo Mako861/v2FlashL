@@ -319,7 +319,7 @@ public static partial class DiagnosticLogService
         var omittedVersions = 0;
         var omittedProtocols = 0;
         var sb = new StringBuilder();
-        sb.AppendLine("v2FlashL diagnostic log");
+        sb.AppendLine("v2Flux diagnostic log");
         sb.AppendLine("Файл очищен, проверьте перед отправкой. Сырые журналы приложения не включены.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Created: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"DisplayName: {Global.DisplayName}");
@@ -476,5 +476,5 @@ public static partial class DiagnosticLogService
         => value?.ToLowerInvariant() is "system" or "gvisor" or "mixed" ? value.ToLowerInvariant() : "unknown";
 
     private static string AllowlistedDnsMode(string? value)
-        => value?.ToLowerInvariant() is "fake-ip" or "redir-host" or "hosts" or "disabled" ? value.ToLowerInvariant() : "default";
+        => value?.ToLowerInvariant() is "fake-ip" or "redir-host" or "hosts" or "disabled" or "native" or "hijack" ? value.ToLowerInvariant() : "default";
 }

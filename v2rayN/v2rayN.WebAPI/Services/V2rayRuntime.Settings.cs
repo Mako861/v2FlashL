@@ -1503,7 +1503,7 @@ public sealed partial class V2rayRuntime
             runtime.State,
             hasActiveChild,
             changed,
-            () => RestartCoreLockedAsync(CancellationToken.None));
+            () => RestartCoreLockedAsync(CancellationToken.None, recoverPreviousOnFailure: false));
         var action = execution.Action;
         if (action is CoreSettingsApplyAction.Busy or CoreSettingsApplyAction.Inconsistent)
         {

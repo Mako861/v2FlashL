@@ -28,6 +28,29 @@ public class StatisticsManager
         }
     }
 
+    /// <summary>
+    /// Applies EnableStatistics / DisplayRealTimeSpeed changes without an
+    /// application restart: stops the old collectors and starts new ones when
+    /// either option is enabled.
+    /// </summary>
+    public async Task Reconfigure(Config config)
+    {
+        Close();
+        _statisticsXray = null;
+        _statisticsSingbox = null;
+        _config = config;
+        if (_updateFunc is null)
+        {
+            return;
+        }
+        if (config.GuiItem.EnableStatistics || config.GuiItem.DisplayRealTimeSpeed)
+        {
+            await InitData();
+            _statisticsXray = new StatisticsXrayService(config, UpdateServerStatHandler);
+            _statisticsSingbox = new StatisticsSingboxService(config, UpdateServerStatHandler);
+        }
+    }
+
     public void Close()
     {
         try

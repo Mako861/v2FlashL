@@ -79,7 +79,7 @@
                 DockPanel.Dock="Left"
                 Orientation="Horizontal"
                 Spacing="6">
-                <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
+                <TextBlock x:Name="lblKillSwitch" VerticalAlignment="Center" Text="Kill Switch" />
                 <ToggleSwitch
                     x:Name="btnKillSwitch"
                     VerticalAlignment="Center"

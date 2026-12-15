@@ -782,7 +782,61 @@ public sealed partial class V2rayRuntime(
             }, cancellationToken);
         }
 
-        return await LaunchPreflightedCoreLockedAsync(preflight, cancellationToken);
+        // Remember the serving profile before a replacement launch stops it. If the new
+        // candidate cannot start, the old profile is restarted instead of leaving the
+        // runtime Faulted with nothing serving.
+        var previousWorkingProfileId = current.State == CoreRuntimeState.Running
+            && HasTrackedCoreProcesses
+            && !string.IsNullOrEmpty(current.ProfileId)
+            && !string.Equals(current.ProfileId, profile.IndexId, StringComparison.Ordinal)
+            ? current.ProfileId
+            : null;
+
+        var launchResult = await LaunchPreflightedCoreLockedAsync(preflight, cancellationToken);
+        return launchResult.Success || previousWorkingProfileId is null
+            ? launchResult
+            : await RestorePreviousProfileAsync(previousWorkingProfileId, launchResult, cancellationToken);
+    }
+
+    /// <summary>
+    ///     Restarts the profile that was serving before a replacement start failed. The
+    ///     returned failure keeps the candidate error code and states explicitly whether
+    ///     the previous working profile is running again.
+    /// </summary>
+    private async Task<OperationView> RestorePreviousProfileAsync(
+        string profileId,
+        OperationView launchFailure,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            AddLog("core", "Core start was canceled; the previous Core profile was not relaunched.");
+            return CoreRestartRecovery.PreviousCoreNotRestored(launchFailure,
+                OperationView.Fail("core_restore_canceled", ApiMessageKeys.CoreStartFailed,
+                    new { detail = "The start was canceled before the previous Core profile could be restored." }));
+        }
+
+        var previousProfile = await ConfigDbQuery.GetProfileItem(profileId);
+        if (previousProfile is null)
+        {
+            AddLog("core", $"The previous Core profile {profileId} no longer exists; it cannot be restored.");
+            return CoreRestartRecovery.PreviousCoreNotRestored(launchFailure,
+                OperationView.Fail("profile_not_found", ApiMessageKeys.ProfileNotFound, new { profileId }));
+        }
+
+        var restorePreflight = await BuildAndValidateCoreLaunchAsync(previousProfile);
+        if (restorePreflight.Failure is { } restorePreflightFailure)
+        {
+            AddLog("core", $"The previous Core profile {profileId} failed its restore preflight: {CoreRestartRecovery.DescribeFailure(restorePreflightFailure)}");
+            return CoreRestartRecovery.PreviousCoreNotRestored(launchFailure, restorePreflightFailure);
+        }
+
+        AddLog("core", $"Core start failed; restarting the previous working profile {profileId}.");
+        SetCoreRuntime(CurrentCoreRuntime with { State = CoreRuntimeState.Stopped, LastFailure = null });
+        var restored = await LaunchPreflightedCoreLockedAsync(restorePreflight, CancellationToken.None);
+        return restored.Success
+            ? CoreRestartRecovery.PreviousCoreRestored(launchFailure, profileId)
+            : CoreRestartRecovery.PreviousCoreNotRestored(launchFailure, restored);
     }
 
     private async Task<ProfileItem?> GetDefaultProfileAsync() => await _mutations.RunAsync(async () =>
@@ -896,27 +950,18 @@ public sealed partial class V2rayRuntime(
             var existingProcessIds = CoreProcessTracker.CaptureExistingProcessIds();
             var expectedExecutablePaths = GetExpectedCoreExecutablePaths(built);
             var expectedConfigPaths = GetExpectedCoreConfigPaths(built);
-            var loadSucceeded = false;
-            try
-            {
-                loadSucceeded = await CoreManager.Instance.LoadCore(built.MainResult.Context, built.PreSocksResult?.Context);
-            }
-            finally
-            {
-                SetTrackedCoreProcesses(CoreProcessTracker.CaptureStartedProcesses(
+            var attempt = await CoreLaunchOutcome.LoadAndConfirmAsync(
+                () => CoreManager.Instance.LoadCore(built.MainResult.Context, built.PreSocksResult?.Context),
+                () => SetTrackedCoreProcesses(CoreProcessTracker.CaptureStartedProcesses(
                     existingProcessIds,
                     expectedExecutablePaths,
-                    expectedConfigPaths));
-            }
-            var started = loadSucceeded && await WaitForListenerAsync(port, cancellationToken);
-            var processIds = GetActiveCoreProcessIds();
-            if (!started || processIds.Length == 0)
+                    expectedConfigPaths)),
+                () => WaitForListenerAsync(port, cancellationToken),
+                GetActiveCoreProcessIds);
+            var processIds = attempt.ProcessIds;
+            if (!attempt.Started)
             {
-                var failure = !loadSucceeded
-                    ? "CoreManager rejected or failed to start the Core."
-                    : !started
-                        ? "The Core process did not open its configured proxy listener."
-                        : "The Web runtime could not identify a live Core child process.";
+                var failure = attempt.FailureDetail;
                 try
                 {
                     await StopCoreAndConfirmAsync(CancellationToken.None);
@@ -1046,7 +1091,9 @@ public sealed partial class V2rayRuntime(
         }
     }
 
-    private async Task<OperationView> RestartCoreLockedAsync(CancellationToken cancellationToken)
+    private async Task<OperationView> RestartCoreLockedAsync(
+        CancellationToken cancellationToken,
+        bool recoverPreviousOnFailure = true)
     {
         var previous = CurrentCoreRuntime;
         if (previous.State is not (CoreRuntimeState.Running or CoreRuntimeState.Faulted)
@@ -1081,7 +1128,10 @@ public sealed partial class V2rayRuntime(
                     SetCoreRuntime(CoreRuntimeSnapshot.Stopped);
                     restartStage = "start";
                 },
-                preflight => LaunchPreflightedCoreLockedAsync(preflight, cancellationToken));
+                preflight => LaunchPreflightedCoreLockedAsync(preflight, cancellationToken),
+                recoverPreviousOnFailure
+                    ? preflight => RestorePreviousCoreAsync(preflight, cancellationToken)
+                    : null);
         }
         catch (Exception exception)
         {
@@ -1101,6 +1151,45 @@ public sealed partial class V2rayRuntime(
                     new { detail = exception.Message, processIds })
                 : OperationView.Fail("core_restart_failed", ApiMessageKeys.CoreStartFailed,
                     new { stage = restartStage, detail = exception.Message, processIds });
+        }
+    }
+
+    /// <summary>
+    ///     Relaunches the exact context that was validated before the old Core was stopped.
+    ///     This is the last-resort recovery when the restart launch returns
+    ///     <c>LoadCore == false</c> or cannot confirm a listener. The failure result tells
+    ///     the caller whether the working profile is serving again or must be restored
+    ///     manually.
+    /// </summary>
+    private async Task<OperationView> RestorePreviousCoreAsync(
+        CoreLaunchPreflightResult previous,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            AddLog("core", "Core restart was canceled; the previous Core profile was not relaunched.");
+            return OperationView.Fail("core_restore_canceled", ApiMessageKeys.CoreStartFailed,
+                new { detail = "The restart was canceled before the previous Core profile could be restored." });
+        }
+
+        AddLog("core", $"Core restart launch failed; restarting the previously validated profile {previous.Profile.IndexId}.");
+        SetCoreRuntime(CurrentCoreRuntime with { State = CoreRuntimeState.Stopped, LastFailure = null });
+        try
+        {
+            return await LaunchPreflightedCoreLockedAsync(previous, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            AddLog("core", $"Restoring the previous Core profile failed: {exception}");
+            SetCoreRuntime(CurrentCoreRuntime with
+            {
+                State = CoreRuntimeState.Faulted,
+                ProcessIds = GetActiveCoreProcessIds(),
+                LastFailure = $"The previous Core profile was not restored: {exception.Message}",
+            });
+            _events.Publish("status", await GetStatusAsync());
+            return OperationView.Fail("core_restore_failed", ApiMessageKeys.CoreStartFailed,
+                new { detail = exception.Message });
         }
     }
 

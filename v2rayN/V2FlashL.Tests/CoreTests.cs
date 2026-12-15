@@ -117,7 +117,8 @@ public class CoreTests
         await Assert.That(yaml).Contains("tcp://any:53");
         await Assert.That(yaml).Contains("fake-ip-range: '198.18.0.1/16'");
         await Assert.That(yaml).DoesNotContain("IP-CIDR,1.1.1.1/32,DIRECT");
-        await Assert.That(yaml).Contains("(DST-PORT,53)),DIRECT");
+        await Assert.That(yaml).DoesNotContain("(DST-PORT,53)),DIRECT");
+        await Assert.That(yaml).DoesNotContain("(DST-PORT,853)),DIRECT");
         var stream = new YamlStream();
         stream.Load(new StringReader(yaml));
         await Assert.That(stream.Documents).Count().IsEqualTo(1);
@@ -142,7 +143,7 @@ public class CoreTests
         var yaml = MihomoConfigGenerator.Generate(new(adapted.Plan, converted, [new("DOMAIN", "inserted.test", "DIRECT")]));
         await Assert.That(yaml).Contains("DOMAIN,inserted.test,DIRECT");
         await Assert.That(converted.Lines.Count(x => x == "# __V2FL_USER_RULES__")).IsEqualTo(1);
-        await Assert.That(yaml.Split("#region v2FlashL user rules").Length - 1).IsEqualTo(1);
+        await Assert.That(yaml.Split("#region v2Flux user rules").Length - 1).IsEqualTo(1);
     }
 
     [Test]
@@ -266,6 +267,25 @@ public class CoreTests
     }
 
     [Test]
+    public async Task GeneratedConfigHasNoDirectFallbackGroupSoBridgeFailureCannotBypassXray()
+    {
+        var yaml = MihomoConfigGenerator.Generate(new(AdaptedPlan(),
+            ConvertRules("""[{"domain":"full:example.test","outboundTag":"remote"}]""")));
+        var groups = yaml.Split("proxy-groups:", 2)[1].Split("dns:", 2)[0];
+        // Only a select group pinned to the loopback SOCKS5 bridge. If Xray is
+        // stopped during a profile switch, connections fail instead of falling
+        // back to DIRECT.
+        await Assert.That(groups).Contains("type: select");
+        await Assert.That(groups).Contains(MihomoConfigGenerator.ProxyName);
+        await Assert.That(groups).DoesNotContain("type: fallback");
+        await Assert.That(groups).DoesNotContain("type: url-test");
+        await Assert.That(groups).DoesNotContain("type: load-balance");
+        await Assert.That(yaml).Contains("type: socks5");
+        await Assert.That(yaml).Contains("server: 127.0.0.1");
+        await Assert.That(yaml.TrimEnd().EndsWith($"'MATCH,{MihomoConfigGenerator.ProxyName}'")).IsTrue();
+    }
+
+    [Test]
     public async Task RoutingFallbackUsesLastCatchAllAndNeverBypassesEmptyRouting()
     {
         var cases = new[] {
@@ -337,8 +357,8 @@ public class CoreTests
         await Assert.That(((YamlScalarNode)root.Children[new YamlScalarNode("mode")]).Value).IsEqualTo("rule");
         await Assert.That(rules[^expected.Length..].SequenceEqual(expected)).IsTrue();
         await Assert.That(yaml).DoesNotContain("disabled.test");
-        await Assert.That(yaml).Contains("#region v2FlashL global rules");
-        await Assert.That(yaml).Contains("# v2FlashL global rules: 3 active");
+        await Assert.That(yaml).Contains("#region v2Flux global rules");
+        await Assert.That(yaml).Contains("# v2Flux global rules: 3 active");
     }
 
     [Test]
@@ -379,7 +399,7 @@ public class CoreTests
             GlobalUserRules = [new("DOMAIN-SUFFIX", "example.ru", "DIRECT", Enabled: false)],
         });
 
-        await Assert.That(baseline).DoesNotContain("#region v2FlashL global rules");
+        await Assert.That(baseline).DoesNotContain("#region v2Flux global rules");
         await Assert.That(empty).IsEqualTo(baseline);
         await Assert.That(disabled).IsEqualTo(baseline);
     }
@@ -395,7 +415,7 @@ public class CoreTests
             await Assert.That(converted.CatchAllPolicy).IsNull();
             await Assert.That(converted.Report.Skipped).Count().IsEqualTo(1);
         }
-        var bad = ConvertRules("""[{"domain":"regexp:^a{1,2}$","outboundTag":"direct"},{"domain":"keyword:a,b","outboundTag":"direct"},{"process":"name:a,b","outboundTag":"direct"},{"ip":"ext:db:x","outboundTag":"direct"}]""");
+        var bad = ConvertRules("""[{"domain":"ext:db:x","outboundTag":"direct"},{"domain":"keyword:a,b","outboundTag":"direct"},{"process":"name:a,b","outboundTag":"direct"},{"ip":"ext:db:x","outboundTag":"direct"}]""");
         await Assert.That(bad.Lines).IsEmpty();
         await Assert.That(bad.Report.Skipped).Count().IsEqualTo(4);
         var ports = ConvertRules("""[{"port":"53, 80,1000-1003","outboundTag":"remote"}]""");
@@ -403,8 +423,8 @@ public class CoreTests
     }
 
     [Test]
-    [Arguments("regexp", "PROCESS-PATH-REGEX", @"F:\SteamLibrary\MechaBREAK.exe", @"F:\\SteamLibrary\\MechaBREAK\.exe")]
-    [Arguments("path-regexp", "PROCESS-PATH-REGEX", @"C:/Program Files (x86)/app.exe", @"C:/Program\ Files\ \(x86\)/app\.exe")]
+    [Arguments("regexp", "PROCESS-PATH-REGEX", @"F:\SteamLibrary\MechaBREAK.exe", @"(?-i)F:\\SteamLibrary\\MechaBREAK\.exe")]
+    [Arguments("path-regexp", "PROCESS-PATH-REGEX", @"C:/Program Files (x86)/app.exe", @"(?-i)C:/Program\ Files\ \(x86\)/app\.exe")]
     public async Task ProcessRegexConversionEscapesWindowsPathsAndReportsInvalidPatterns(string xrayType, string mihomoType, string path, string expected)
     {
         var rules = new JsonArray(
@@ -434,8 +454,8 @@ public class CoreTests
             "GEOSITE,third,DIRECT",
             "#endregion domains",
             "#region processes",
-            "PROCESS-NAME-REGEX,^first$,→ Xray",
-            "PROCESS-PATH-REGEX,^second$,→ Xray",
+            "PROCESS-NAME-REGEX,(?-i)^first$,→ Xray",
+            "PROCESS-PATH-REGEX,(?-i)^second$,→ Xray",
             "#endregion processes",
             "#region mixed",
             "AND,((OR,((DOMAIN,a.test),(DOMAIN,b.test))),(OR,((DST-PORT,80),(DST-PORT,443)))),REJECT",
@@ -483,7 +503,7 @@ public class CoreTests
         await Assert.That(yaml).Contains("DOMAIN-SUFFIX,example.com,DIRECT");
         await Assert.That(yaml).Contains("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve");
         await Assert.That(yaml).Contains($"PROCESS-NAME,app.exe,{MihomoConfigGenerator.ProxyName}");
-        await Assert.That(yaml).Contains("# v2FlashL user rules: 3 active");
+        await Assert.That(yaml).Contains("# v2Flux user rules: 3 active");
         await Assert.That(yaml).Contains("# user-rule-1:");
     }
 
@@ -529,14 +549,17 @@ public class CoreTests
     {
         var converted = ConvertRules("""[{"domain":"full:a.test","outboundTag":"direct"}]""");
         var yaml = MihomoConfigGenerator.Generate(new(Plan(), converted, Tun: new(DnsMode: "redir-host", AutoRoute: false, IPv6: true)));
+        // No unconditional DIRECT rules for DNS resolvers: they bypassed the
+        // tunnel for DoT/DNS. Plain DNS is hijacked via dns-hijack instead.
         foreach (var ip in new[] { "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "94.140.14.14", "94.140.15.15" })
         {
             foreach (var port in new[] { 53, 853 })
             {
-                var pos = yaml.IndexOf($"AND,((IP-CIDR,{ip}/32,no-resolve),(DST-PORT,{port})),DIRECT", StringComparison.Ordinal);
-                await Assert.That(pos >= 0 && pos < yaml.IndexOf("DOMAIN,a.test", StringComparison.Ordinal)).IsTrue();
+                await Assert.That(yaml).DoesNotContain($"AND,((IP-CIDR,{ip}/32,no-resolve),(DST-PORT,{port})),DIRECT");
             }
         }
+        var privatePos = yaml.IndexOf("GEOSITE,private,DIRECT", StringComparison.Ordinal);
+        await Assert.That(privatePos >= 0 && privatePos < yaml.IndexOf("DOMAIN,a.test", StringComparison.Ordinal)).IsTrue();
         foreach (var text in new[] { "mode: rule", "enhanced-mode: redir-host", "auto-route: false", "ipv6: true", "default-nameserver:", "direct-nameserver:" })
             await Assert.That(yaml).Contains(text);
         await Assert.That(yaml.Contains("  device:")).IsEqualTo(!OperatingSystem.IsMacOS());
@@ -616,7 +639,9 @@ public class CoreTests
          {"inboundTag":["unsupported"],"outboundTag":"remote"},
          {"network":"tcp,udp","outboundTag":"direct"}]
         """);
-        await Assert.That(partial.CatchAllPolicy).IsEqualTo("DIRECT");
+        // The non-final DIRECT catch-all is skipped, so the later explicit
+        // catch-all must not survive either: incomplete conversion is fail-safe.
+        await Assert.That(partial.CatchAllPolicy).IsNull();
         await Assert.That(partial.Report.Incomplete).IsTrue();
         await Assert.That(partial.Report.Skipped.Any(reason => reason.Contains("non-final unconditional"))).IsTrue();
         var partialYaml = MihomoConfigGenerator.Generate(new(Plan(), partial));
@@ -629,6 +654,29 @@ public class CoreTests
         await Assert.That(complete.Report.Incomplete).IsFalse();
         await Assert.That(complete.Report.Skipped[0]).Contains("informational");
         await Assert.That(MihomoConfigGenerator.Generate(new(Plan(), complete)).TrimEnd().EndsWith("'MATCH,DIRECT'")).IsTrue();
+    }
+
+    [Test]
+    public async Task DecisionAffectingSkipStopsLaterDirectRulesSoSkippedProxyCannotLeak()
+    {
+        var converted = ConvertRules("""
+        [{"domain":"full:before.test","outboundTag":"remote"},
+         {"source":["unsupported"],"outboundTag":"remote"},
+         {"domain":"full:leak.test","outboundTag":"direct"},
+         {"domain":"full:after.test","outboundTag":"direct"}]
+        """);
+        await Assert.That(converted.Report.Incomplete).IsTrue();
+        await Assert.That(converted.CatchAllPolicy).IsNull();
+        await Assert.That(converted.Report.Skipped.Any(reason => reason.Contains("unsupported rule field"))).IsTrue();
+
+        var yaml = MihomoConfigGenerator.Generate(new(Plan(), converted));
+        // Rules before the first decision-affecting skip are still valid.
+        await Assert.That(yaml).Contains("DOMAIN,before.test,→ Xray");
+        // Rules after it are ignored; an earlier skipped PROXY rule cannot make
+        // a later DIRECT rule win and send user traffic around Xray.
+        await Assert.That(yaml).DoesNotContain("leak.test");
+        await Assert.That(yaml).DoesNotContain("after.test");
+        await Assert.That(yaml.TrimEnd().EndsWith("'MATCH,→ Xray'")).IsTrue();
     }
 
     [Test]
@@ -718,8 +766,9 @@ public class CoreTests
         var item = XrayPayloadParser.Parse("""
         {"outbounds":[{"tag":"remote","protocol":"vless"},{"tag":"direct","protocol":"socks"},
         {"tag":"bypass","protocol":"Freedom"},{"tag":"discard","protocol":"blackhole"}],"routing":{"rules":[
-        {"domain":"full:remote.test","outboundTag":"remote"},{"domain":"full:legacy-direct.test","outboundTag":"direct"},
-        {"domain":"full:bypass.test","outboundTag":"bypass"},{"domain":"full:discard.test","outboundTag":"discard"}]}}
+        {"domain":"full:remote.test","outboundTag":"remote"},
+        {"domain":"full:bypass.test","outboundTag":"bypass"},{"domain":"full:discard.test","outboundTag":"discard"},
+        {"domain":"full:legacy-direct.test","outboundTag":"direct"}]}}
         """)[0];
         var adapted = XrayConfigAdapter.Adapt(item.Source, Options("hash"));
         await Assert.That(adapted.OutboundProtocols["direct"]).IsEqualTo("socks");
@@ -745,9 +794,9 @@ public class CoreTests
         await Assert.That(((YamlScalarNode)root.Children[new YamlScalarNode("ipv6")]).Value).IsEqualTo("true");
         await Assert.That(((YamlScalarNode)dns.Children[new YamlScalarNode("ipv6")]).Value).IsEqualTo("true");
         await Assert.That(yaml).Contains("secret: 'an''example:secret'");
-        await Assert.That(yaml).Contains("# warning: subscription IP rule overlaps DNS resolver 1.1.1.1");
-        await Assert.That(yaml).Contains("(DST-PORT,53)),DIRECT");
-        await Assert.That(yaml).Contains("(DST-PORT,853)),DIRECT");
+        await Assert.That(yaml).DoesNotContain("# warning: subscription IP rule overlaps DNS resolver");
+        await Assert.That(yaml).DoesNotContain("(DST-PORT,53)),DIRECT");
+        await Assert.That(yaml).DoesNotContain("(DST-PORT,853)),DIRECT");
         await Assert.That(yaml).DoesNotContain("IP-CIDR,1.1.1.1/32,DIRECT");
     }
 

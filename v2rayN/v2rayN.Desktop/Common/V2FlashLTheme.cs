@@ -141,6 +141,29 @@ public static class V2FlashLTheme
         Brush("SemiColorHighlightBackground", "#2B233A");
         Brush("SemiColorHighlightText", "#F5F1FA");
         Brush("SemiColorHotlight", "#B9A5E6");
+
+        // Semi DataGrid's Dark dictionary resolves its SemiColor aliases with
+        // StaticResource, before this variant's palette is applied. Override the
+        // actual DataGrid keys so its DynamicResource lookups follow this variant.
+        d["DataGridLineBrush"] = d["SemiColorBorder"];
+        d["DataGridBackground"] = d["SemiColorBackground1"];
+        d["DataGridCellFocusBorderBrush"] = d["SemiColorFocusBorder"];
+        d["DataGridCellCurrentBorderBrush"] = d["SemiColorBorder"];
+        d["DataGridCellErrorBrush"] = d["SemiColorDangerLight"];
+        d["DataGridColumnHeaderForeground"] = d["SemiColorSecondary"];
+        d["DataGridColumnHeaderBackground"] = d["SemiColorBackground2"];
+        d["DataGridColumnHeaderPointeroverBackground"] = d["SemiColorBackground3"];
+        d["DataGridColumnHeaderPressedBackground"] = d["SemiColorBackground4"];
+        d["DataGridRowErrorBackground"] = d["SemiColorDangerLight"];
+        d["DataGridRowPointeroverBackground"] = d["SemiColorFill2"];
+        d["DataGridRowSelectedBackground"] = d["SemiColorPrimaryLightPointerover"];
+        d["DataGridRowSelectedPointeroverBackground"] = d["SemiColorPrimaryLightActive"];
+        d["DataGridRowGroupHeaderExpandIconForeground"] = d["SemiColorText2"];
+        d["DataGridRowGroupHeaderBackground"] = d["SemiColorFill0"];
+        d["DataGridRowGroupHeaderCurrentBorderBrush"] = d["SemiColorBorder"];
+        d["DataGridDisabledBackground"] = d["SemiColorDisabledFill"];
+        d["DataGridScrollBarsSeparatorBackground"] = d["SemiColorFill0"];
+        d["DataGridDropLocationIndicatorBackground"] = d["SemiColorPrimary"];
         return d;
     }
 }

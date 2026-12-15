@@ -798,6 +798,21 @@ public sealed partial class V2rayRuntime
             await VerifyCoreExecutableAsync(stage.CoreType, coreInfo, candidateExecutable, stage.ExpectedVersion, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Prepare and validate the runtime candidate while the serving Core is still
+            // alive. This catches a context/generation/port failure before the stop below;
+            // the installed binary is revalidated by LoadCore after the swap.
+            if (originalCoreWasRunning && runningProfile is not null)
+            {
+                var restartPreflight = await BuildAndValidateCoreLaunchAsync(runningProfile);
+                if (restartPreflight.Failure is { } preflightFailure)
+                {
+                    var detail = $"The running Core was left unchanged because the restart preflight failed "
+                        + $"({preflightFailure.Code}): {CoreRestartRecovery.DescribeFailure(preflightFailure)}";
+                    AddLog("update", $"{stage.CoreType} update preflight failed: {detail}");
+                    return new CoreUpdateApplyResult(false, false, true, detail);
+                }
+            }
+
             PublishCoreUpdateProgress(stage.CoreType, "stopping-core", isComplete: false, success: false, originalCoreWasRunning, stage.VersionOutput,
                 originalCoreWasRunning ? null : "The updated Core was not running and will remain stopped.", batch);
             if (originalCoreWasRunning)

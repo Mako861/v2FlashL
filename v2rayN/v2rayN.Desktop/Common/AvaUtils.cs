@@ -42,14 +42,14 @@ internal class AvaUtils
     public static WindowIcon GetAppIcon(ESysProxyType sysProxyType)
     {
         var index = (int)sysProxyType + 1;
-        var fileName = Utils.GetPath($"NotifyIcon{index}.ico");
-        if (File.Exists(fileName))
-        {
-            return new(fileName);
-        }
-
+        // Always use the embedded multi-size ICO. The old code first looked
+        // for a loose NotifyIconN.ico beside the exe (stale files survived
+        // upgrades) and then decoded the embedded ICO into a single Bitmap,
+        // which dropped all other frames and made the taskbar/tray icon blurry.
+        // WindowIcon(Stream) keeps the original ICO frames; Avalonia's Win32
+        // backend selects the right size for each DPI.
         var uri = new Uri(Path.Combine(Global.AvaAssets, $"NotifyIcon{index}.ico"));
-        using var bitmap = new Bitmap(AssetLoader.Open(uri));
-        return new(bitmap);
+        using var stream = AssetLoader.Open(uri);
+        return new(stream);
     }
 }

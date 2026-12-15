@@ -2,8 +2,10 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using DialogHostAvalonia;
 using v2rayN.Desktop.Common;
@@ -47,13 +49,26 @@ public partial class V2FlashLUserRulesWindow : Window
             tabRules.Header = Title;
         }
         gridRules.ItemsSource = _rows;
+        RulesRawEditorTheme.Style(txtRawEditor);
+        RulesRawEditorTheme.AttachColorizer(txtRawEditor, ActualThemeVariant);
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            RulesRawEditorTheme.AttachColorizer(txtRawEditor, ActualThemeVariant);
+            RefreshRawStatus();
+        };
+        txtRawEditor.TextArea.Caret.PositionChanged += (_, _) => RefreshRawCaret();
+
         var settings = ConfigTextHandler.Config.V2FlashLItem;
         LoadFromText((_globalRules ? settings?.GlobalRulesText : settings?.UserRulesText) ?? string.Empty);
         SetRawText(SerializeDocument());
 
         btnAdd.Click += (_, _) => AddNewRule();
         btnDuplicate.Click += (_, _) => DuplicateSelected();
-        btnRaw.Click += (_, _) => tabs.SelectedIndex = 1;
+        btnRaw.Click += (_, _) =>
+        {
+            tabs.SelectedIndex = 1;
+            txtRawEditor.Focus();
+        };
         btnApplyRaw.Click += (_, _) =>
         {
             LoadFromText(GetRawText());
@@ -64,7 +79,10 @@ public partial class V2FlashLUserRulesWindow : Window
         {
             LoadFromText(GetRawText());
             SetRawText(SerializeDocument());
+            RefreshRawStatus();
         };
+        btnLoadedMihomo.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
+        btnLoadedXray.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
         btnPreview.Click += BtnPreview_Click;
         btnExportRules.Click += async (_, _) => await ExportRulesAsync();
         btnImportRules.Click += async (_, _) => await ImportRulesAsync();
@@ -78,6 +96,22 @@ public partial class V2FlashLUserRulesWindow : Window
         };
         _lastTabIndex = tabs.SelectedIndex;
         UpdateStatus();
+        RefreshRawStatus();
+        RefreshRawCaret();
+        UpdateLoadedButtons();
+    }
+
+    private void UpdateLoadedButtons()
+    {
+        var host = V2FlashLHost.Current;
+        var mihomoAvailable = host.GetLoadedMihomoConfig() is not null;
+        var xrayAvailable = host.GetLoadedXrayConfig() is not null;
+        btnLoadedMihomo.IsEnabled = mihomoAvailable;
+        btnLoadedXray.IsEnabled = xrayAvailable;
+        if (!mihomoAvailable)
+            ToolTip.SetTip(btnLoadedMihomo, "Доступно при запущенном managed-профиле (TUN/VPN).");
+        if (!xrayAvailable)
+            ToolTip.SetTip(btnLoadedXray, "Доступно при запущенном managed-профиле (TUN/VPN).");
     }
 
     private void Tabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -118,11 +152,48 @@ public partial class V2FlashLUserRulesWindow : Window
         {
             return;
         }
-        var entries = UserRulesDocument.Parse(GetRawText(), MihomoConfigGenerator.ProxyName);
-        var rules = entries.Where(x => x.Kind is UserRuleEntryKind.Rule or UserRuleEntryKind.DisabledRule).ToList();
-        var errors = rules.Count(x => x.Error is not null) + entries.Count(x => x.Kind == UserRuleEntryKind.Invalid);
-        txtRawStatus.Text = $"Правил: {rules.Count(x => x.Enabled)}, выключено: {rules.Count(x => !x.Enabled)}, ошибок: {errors}";
+        RefreshRawStatus();
     }
+
+    private void RefreshRawStatus()
+    {
+        if (txtRawStatus is null || txtRawErrorCount is null || txtRawFirstError is null || emptyState is null || txtRawEditor is null)
+        {
+            return;
+        }
+        var text = GetRawText();
+        var entries = UserRulesDocument.Parse(text, MihomoConfigGenerator.ProxyName);
+        var rules = entries.Where(x => x.Kind is UserRuleEntryKind.Rule or UserRuleEntryKind.DisabledRule).ToList();
+        var enabledErrors = entries.Where(x => x.Kind == UserRuleEntryKind.Rule && x.Error is not null).ToList();
+        var invalid = entries.Where(x => x.Kind == UserRuleEntryKind.Invalid).ToList();
+        var errors = enabledErrors.Count + invalid.Count;
+        txtRawStatus.Text = $"Активно {rules.Count(x => x.Enabled)} · off {rules.Count(x => !x.Enabled)}";
+        txtRawErrorCount.Text = $"Ошибок: {errors}";
+        var danger = ThemeBrush("SemiColorDanger");
+        var muted = ThemeBrush("SemiColorText3");
+        txtRawErrorCount.Foreground = errors > 0 ? danger : muted;
+        // Report the earliest error by line number, not semantic errors before
+        // lexical ones regardless of position.
+        var first = enabledErrors.Concat(invalid).OrderBy(x => x.LineNumber).FirstOrDefault();
+        txtRawFirstError.Text = first is not null
+            ? $"Строка {first.LineNumber}: {first.Error}"
+            : "Ошибок нет · формат: TYPE,VALUE,POLICY[,no-resolve] · комментарии # или //";
+        txtRawFirstError.Foreground = first is not null ? danger : muted;
+        emptyState.IsVisible = string.IsNullOrWhiteSpace(text);
+    }
+
+    private void RefreshRawCaret()
+    {
+        if (txtRawCaret is null || txtRawEditor?.TextArea is null)
+        {
+            return;
+        }
+        var caret = txtRawEditor.TextArea.Caret;
+        txtRawCaret.Text = $"Строка {caret.Line}, столбец {caret.Column}";
+    }
+
+    private IBrush? ThemeBrush(string key)
+        => Application.Current?.TryFindResource(key, ActualThemeVariant, out var value) == true ? value as IBrush : null;
 
     private string GetRawText() => txtRawEditor?.Text ?? string.Empty;
 
@@ -132,7 +203,11 @@ public partial class V2FlashLUserRulesWindow : Window
         {
             txtRawEditor.Text = text;
         }
+        RefreshRawStatus();
     }
+
+    private string CurrentDocumentText()
+        => tabs.SelectedIndex == 1 ? GetRawText() : SerializeDocument();
 
     private void LoadFromText(string text)
     {
@@ -283,7 +358,7 @@ public partial class V2FlashLUserRulesWindow : Window
             }
             var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Экспорт правил v2FlashL",
+                Title = "Экспорт правил v2Flux",
                 SuggestedFileName = "v2flashl-rules.txt",
                 FileTypeChoices =
                 [
@@ -296,8 +371,8 @@ public partial class V2FlashLUserRulesWindow : Window
             }
             await using var stream = await file.OpenWriteAsync();
             await using var writer = new StreamWriter(stream, new UTF8Encoding(false));
-            await writer.WriteAsync(SerializeDocument());
-            NoticeManager.Instance.SendMessageEx("Правила v2FlashL экспортированы.");
+            await writer.WriteAsync(CurrentDocumentText());
+            NoticeManager.Instance.SendMessageEx("Правила v2Flux экспортированы.");
         }
         catch (Exception ex)
         {
@@ -316,7 +391,7 @@ public partial class V2FlashLUserRulesWindow : Window
             }
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Импорт правил v2FlashL",
+                Title = "Импорт правил v2Flux",
                 AllowMultiple = false,
                 FileTypeFilter =
                 [
@@ -333,7 +408,7 @@ public partial class V2FlashLUserRulesWindow : Window
             {
                 content = await reader.ReadToEndAsync();
             }
-            if (_entries.Any(x => x.Kind is UserRuleEntryKind.Rule or UserRuleEntryKind.DisabledRule))
+            if (!string.IsNullOrWhiteSpace(CurrentDocumentText()))
             {
                 var confirmed = await UI.ShowYesNo("Заменить текущий набор правил содержимым файла?");
                 if (confirmed != ButtonResult.Yes)
@@ -344,7 +419,7 @@ public partial class V2FlashLUserRulesWindow : Window
             LoadFromText(content);
             SetRawText(SerializeDocument());
             txtError.Text = "Правила импортированы. Проверьте таблицу и нажмите «Сохранить».";
-            NoticeManager.Instance.SendMessageEx("Правила v2FlashL импортированы. Нажмите «Сохранить», чтобы применить.");
+            NoticeManager.Instance.SendMessageEx("Правила v2Flux импортированы. Нажмите «Сохранить», чтобы применить.");
         }
         catch (Exception ex)
         {
@@ -364,12 +439,23 @@ public partial class V2FlashLUserRulesWindow : Window
                 : host.BuildPreviewMihomoConfig(text);
             if (yaml is null)
             {
-                NoticeManager.Instance.SendMessageEx("Активный v2FlashL-профиль ещё не запущен. Активируйте профиль, нажмите Reload и повторите.");
+                NoticeManager.Instance.SendMessageEx("Активный v2Flux-профиль ещё не запущен. Активируйте профиль, нажмите Reload и повторите.");
                 return;
             }
-            var previewTitle = _globalRules ? "Текущий работающий план + правила перед Global" : "Текущий работающий план + правила редактора";
-            var preview = new V2FlashLConfigPreviewWindow(previewTitle, yaml);
-            await preview.ShowDialog(this);
+            var previewTitle = _globalRules
+                ? "Предпросмотр: правила перед Global"
+                : "Предпросмотр Mihomo-конфига";
+            var subtitle = "Текущий работающий план + правила редактора. Это предпросмотр: изменения ещё не применены — нажмите «Сохранить».";
+            await V2FlashLConfigDialogs.ShowPreviewAsync(
+                this,
+                previewTitle,
+                yaml,
+                subtitle,
+                [
+                    "Правила из Xray routing уже перенесены в Mihomo; счётчики и причины пропусков — в начале YAML.",
+                    "Секреты (пароли, ключи, controller secret) в показе скрыты."
+                ],
+                V2FlashLCodeKind.Yaml);
         }
         catch (Exception ex)
         {
@@ -419,9 +505,20 @@ public partial class V2FlashLUserRulesWindow : Window
             var count = entries.Count(x => x.Kind == UserRuleEntryKind.Rule);
             LoadFromText(text);
             SetRawText(SerializeDocument());
-            NoticeManager.Instance.SendMessageEx($"Правила сохранены, собраны ({count}). Ядра перезапускаются.");
-            // Apply immediately: the main window reloads the active profile.
-            ServiceLib.ViewModels.StatusBarViewModel.Instance.ReloadRequested.Publish();
+            // Apply to a running managed Mihomo without dropping TUN/cores; a
+            // full reload is only needed when no managed plan is running or TUN
+            // settings changed.
+            var hotReload = await V2FlashLHost.Current.TryHotReloadConfigAsync();
+            if (hotReload.Success)
+            {
+                NoticeManager.Instance.SendMessageEx($"Правила сохранены и применены без перезапуска ядер ({count}).");
+            }
+            else
+            {
+                NoticeManager.Instance.SendMessageEx($"Правила сохранены ({count}). Ядра перезапускаются…");
+                // Apply immediately: the main window reloads the active profile.
+                ServiceLib.ViewModels.StatusBarViewModel.Instance.ReloadRequested.Publish();
+            }
             Close();
         }
         catch (Exception ex)
@@ -504,9 +601,10 @@ public sealed class RuleRow : INotifyPropertyChanged
         set
         {
             if (Entry.Rule is null) return;
+            // Preserve unknown flags so Revalidate reports them instead of
+            // silently dropping part of the rule.
             var flags = value
                 .Split([','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(x => string.Equals(x, "no-resolve", StringComparison.OrdinalIgnoreCase))
                 .Select(x => x.ToLowerInvariant())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();

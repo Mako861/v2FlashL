@@ -3,22 +3,35 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Редактор конфигураций"
-    Width="460"
+    Width="480"
     SizeToContent="Height"
     WindowStartupLocation="CenterOwner"
     CanResize="False">
-    <StackPanel Margin="16" Spacing="12">
+    <StackPanel Margin="16" Spacing="10">
         <TextBlock
             FontSize="18"
             FontWeight="SemiBold"
-            Text="Что редактировать?" />
+            Text="Конфигурации v2Flux" />
         <TextBlock
             Opacity="0.85"
-            Text="Стандартный редактор или правила v2FlashL. Наборы правил общие для всех профилей (решение Q-6)."
+            Text="Правила v2Flux — общий набор для всех профилей (решение Q-6). Предпросмотр показывает Mihomo-конфиг с уже перенесёнными правилами из Xray routing."
             TextWrapping="Wrap" />
-        <Button x:Name="btnStandard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Стандартные конфигурации" />
-        <Button x:Name="btnUserRules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Правила v2FlashL (Rules)" />
+        <TextBlock
+            Margin="0,6,0,0"
+            FontWeight="SemiBold"
+            Text="Редактировать" />
+        <Button x:Name="btnStandard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Стандартные конфигурации v2RayN (Xray / Sing-box)" />
+        <Button x:Name="btnUserRules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Правила v2Flux (Rules)" />
         <Button x:Name="btnGlobalRules" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Правила перед Global" />
-        <Button x:Name="btnCancel" HorizontalAlignment="Right" Content="Отмена" />
+        <Separator Margin="0,4" />
+        <TextBlock FontWeight="SemiBold" Text="Показать загруженное сейчас" />
+        <TextBlock
+            FontSize="12"
+            Opacity="0.75"
+            Text="Конфигурации, с которыми реально работают ядра Mihomo и Xray (с учётом последнего hot-reload). Секреты скрыты; для остановленного VPN недоступно."
+            TextWrapping="Wrap" />
+        <Button x:Name="btnLoadedMihomo" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Загруженный конфиг Mihomo (YAML)" />
+        <Button x:Name="btnLoadedXray" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Загруженный конфиг Xray (JSON)" />
+        <Button x:Name="btnCancel" Margin="0,4,0,0" HorizontalAlignment="Right" Content="Отмена" />
     </StackPanel>
 </Window>

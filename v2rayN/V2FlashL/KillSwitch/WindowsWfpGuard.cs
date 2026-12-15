@@ -21,7 +21,7 @@ public sealed class WindowsWfpGuard : IEgressGuard
     private const uint RpcAuthnWinnt = 10;
     private const uint SessionFlagDynamic = 1;
     private const uint ErrorSuccess = 0;
-    private const string DisplayName = "v2FlashL hard kill switch";
+    private const string DisplayName = "v2Flux hard kill switch";
 
     private static readonly Guid LayerConnectV4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
     private static readonly Guid LayerConnectV6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");

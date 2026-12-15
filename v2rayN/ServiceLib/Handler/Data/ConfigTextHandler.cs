@@ -376,13 +376,14 @@ public static class ConfigTextHandler
         {
             return 0;
         }
+        // Custom profiles (including managed subscriptions) may legitimately
+        // have no port. Use the same fallback as Reload when the list is empty.
         if (lstProfile.Count > 0)
         {
-            return await SetDefaultServerIndex(lstProfile.FirstOrDefault(t => t.Port > 0)?.IndexId);
+            return await SetDefaultServerIndex(lstProfile[0].IndexId);
         }
 
-        var item = await SQLiteHelper.Instance.TableAsync<ProfileItem>().FirstOrDefaultAsync(t => t.Port > 0);
-        return await SetDefaultServerIndex(item?.IndexId);
+        return await GetDefaultServer() is null ? -1 : 0;
     }
 
     /// <summary>

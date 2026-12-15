@@ -22,14 +22,14 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
     [Reactive]
     public partial string NextProfile { get; set; }
 
-    /// <summary>Subscription type shown in the edit dialog: v2RayN, v2FlashL or "Свой".</summary>
+    /// <summary>Subscription type shown in the edit dialog: v2RayN, v2Flux or "Свой".</summary>
     [Reactive]
     public partial string SubscriptionMode { get; set; }
 
     [Reactive]
     public partial bool IsCustomSubscription { get; set; }
 
-    public IReadOnlyList<string> SubscriptionModes { get; } = ["v2RayN", "v2FlashL", "Свой"];
+    public IReadOnlyList<string> SubscriptionModes { get; } = ["v2RayN", "v2Flux", "Свой"];
 
     private readonly string _initialSubscriptionMode;
 
@@ -126,7 +126,8 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         SelectedSource.NextProfile = NextProfile;
         ApplySubscriptionMode();
 
-        if (await ConfigDbHandler.AddSubItem(SelectedSource) == 0)
+        var result = await ConfigDbHandler.AddSubItem(SelectedSource);
+        if (result == 0)
         {
             if (!string.Equals(_initialSubscriptionMode, SubscriptionMode, StringComparison.Ordinal))
             {
@@ -140,7 +141,8 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         }
         else
         {
-            NoticeManager.Instance.Enqueue(ResUI.OperationFailed);
+            NoticeManager.Instance.Enqueue(result == ConfigDbHandler.DuplicateSubscriptionUrl
+                ? ConfigDbHandler.DuplicateSubscriptionMessage : ResUI.OperationFailed);
         }
     }
 
@@ -150,7 +152,7 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         if (item.PreSocksPort == V2FlashLConstants.PreSocksSentinel ||
             ua.StartsWith(V2FlashLConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            return "v2FlashL";
+            return "v2Flux";
         }
         if (item.CustomCoreType is not null)
         {
@@ -168,7 +170,7 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
     {
         switch (SubscriptionMode)
         {
-            case "v2FlashL":
+            case "v2Flux":
                 SelectedSource.UserAgent = V2FlashLConstants.UserAgentV2FlashL;
                 SelectedSource.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
                 SelectedSource.CustomCoreType = ECoreType.Xray;

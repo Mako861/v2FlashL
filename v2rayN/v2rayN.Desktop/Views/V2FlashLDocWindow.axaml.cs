@@ -1,7 +1,6 @@
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Media;
 using ServiceLib.Handler.Data;
+using v2rayN.Desktop.Common;
 
 namespace v2rayN.Desktop.Views;
 
@@ -33,66 +32,7 @@ public partial class V2FlashLDocWindow : Window
 
     private void RenderBody(string body)
     {
-        bodyPanel.Children.Clear();
-        foreach (var rawLine in body.Replace("\r\n", "\n").Split('\n'))
-        {
-            var line = rawLine.TrimEnd();
-            if (line.Length == 0)
-            {
-                bodyPanel.Children.Add(new Border { Height = 6 });
-                continue;
-            }
-
-            if (line.StartsWith("! ", StringComparison.Ordinal))
-            {
-                bodyPanel.Children.Add(new Border
-                {
-                    Margin = new Avalonia.Thickness(0, 4, 0, 4),
-                    Padding = new Avalonia.Thickness(10, 8),
-                    CornerRadius = new Avalonia.CornerRadius(6),
-                    Background = new SolidColorBrush(Color.FromArgb(38, 255, 196, 0)),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(170, 255, 196, 0)),
-                    BorderThickness = new Avalonia.Thickness(1),
-                    Child = new TextBlock
-                    {
-                        TextWrapping = TextWrapping.Wrap,
-                        FontWeight = FontWeight.SemiBold,
-                        Text = line[2..],
-                    },
-                });
-                continue;
-            }
-
-            if (line.StartsWith("## ", StringComparison.Ordinal))
-            {
-                bodyPanel.Children.Add(new TextBlock
-                {
-                    Margin = new Avalonia.Thickness(0, 8, 0, 0),
-                    FontSize = 15,
-                    FontWeight = FontWeight.SemiBold,
-                    TextWrapping = TextWrapping.Wrap,
-                    Text = line[3..],
-                });
-                continue;
-            }
-
-            if (line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("• ", StringComparison.Ordinal))
-            {
-                bodyPanel.Children.Add(new TextBlock
-                {
-                    Margin = new Avalonia.Thickness(12, 0, 0, 0),
-                    TextWrapping = TextWrapping.Wrap,
-                    Text = "•  " + line[2..].TrimStart(),
-                });
-                continue;
-            }
-
-            bodyPanel.Children.Add(new TextBlock
-            {
-                TextWrapping = TextWrapping.Wrap,
-                Text = line,
-            });
-        }
+        V2FlashLDocRenderer.Render(bodyPanel, body);
     }
 
     private async void OnClosed(object? sender, EventArgs e)

@@ -16,9 +16,11 @@ public class ClashConnectionModel
     public string? Elapsed { get; set; }
     public string? ElapsedText { get; set; }
     public string? Rule { get; set; }
+    public string? RuleHint { get; set; }
     public string? Chains { get; set; }
     public string? Process { get; set; }
     public string? ProcessPath { get; set; }
+    public string? ProcessDetail { get; set; }
     public string? Source { get; set; }
     public string? Destination { get; set; }
     public string? DestinationPort { get; set; }

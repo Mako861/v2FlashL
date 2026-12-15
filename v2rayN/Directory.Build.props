@@ -1,7 +1,17 @@
 <Project>
 
     <PropertyGroup>
-        <Version>8.0.5.6</Version>
+        <Version>8.0.5.11</Version>
+        <!-- Make the product/file version visible in Windows Explorer too; the
+             default single-file apphost otherwise reports the .NET host version. -->
+        <AssemblyVersion>$(Version)</AssemblyVersion>
+        <FileVersion>$(Version)</FileVersion>
+        <InformationalVersion>$(Version)</InformationalVersion>
+        <AssemblyTitle>v2Flux</AssemblyTitle>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <Product>v2Flux</Product>
+        <Company>v2Flux contributors</Company>
+        <Description>v2Flux - fork of v2RayN with Mihomo TUN and Xray transport</Description>
     </PropertyGroup>
 
     <PropertyGroup>

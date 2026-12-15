@@ -13,6 +13,12 @@ public sealed class ClashApiManager
 
     private static string? _controllerSecret;
 
+    /// <summary>Base HTTP URL of the active controller (for WebSocket consumers).</summary>
+    public static string ControllerBaseUrl => ApiUrl;
+
+    /// <summary>Per-run bearer secret of the managed controller, if configured.</summary>
+    public static string? ControllerSecret => _controllerSecret;
+
     /// <summary>
     /// Sets the per-run bearer secret for the Mihomo controller API. Null keeps
     /// the legacy unauthenticated behavior (used by stock sing-box/mihomo).
@@ -162,6 +168,55 @@ public sealed class ClashApiManager
             ["mode"] = mode,
         };
         await UpdateConfig(jsonObject);
+    }
+
+    /// <summary>
+    /// Hot-reloads the Mihomo configuration (rules, proxies, mode) through the
+    /// controller API. The running process and TUN listener are kept; an invalid
+    /// payload is rejected by Mihomo and the previous configuration stays active.
+    /// </summary>
+    public Task<RetResult> ReloadConfig(string payload, bool force = true)
+        => ReloadConfigAtAsync(ApiUrl, _controllerSecret, payload, force);
+
+    internal static async Task<RetResult> ReloadConfigAtAsync(string apiUrl, string? controllerSecret, string payload, bool force = true)
+    {
+        try
+        {
+            var url = $"{apiUrl}/configs?force={(force ? "true" : "false")}";
+            // Local controller: talk directly to loopback without the global
+            // download handler (which may be uninitialized in tests/headless)
+            // and bound the call so a stuck controller cannot freeze the UI.
+            using var handler = new SocketsHttpHandler
+            {
+                UseProxy = false,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+            };
+            using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            if (!string.IsNullOrWhiteSpace(controllerSecret))
+            {
+                httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", controllerSecret.Trim());
+            }
+            var jsonObject = new JsonObject
+            {
+                ["payload"] = payload,
+            };
+            var jsonString = JsonUtils.Serialize(jsonObject);
+            var content = new StringContent(jsonString, Encoding.UTF8, "application/json");
+            using var response = await httpClient.PutAsync(url, content);
+            if (response.IsSuccessStatusCode)
+            {
+                return new RetResult(true, "Mihomo configuration reloaded.", null);
+            }
+            var body = await response.Content.ReadAsStringAsync();
+            var detail = body.Length > 300 ? body[..300] : body;
+            Logging.SaveLog($"{_tag}: reload rejected ({(int)response.StatusCode}): {detail}");
+            return new RetResult(false, $"Mihomo отклонил новую конфигурацию ({(int)response.StatusCode}): {detail}", null);
+        }
+        catch (Exception ex)
+        {
+            Logging.SaveLog(_tag, ex);
+            return new RetResult(false, $"Не удалось перезагрузить конфигурацию Mihomo: {ex.Message}", null);
+        }
     }
 
     public async Task UpdateConfig(JsonObject jsonObject)

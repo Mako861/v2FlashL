@@ -10,6 +10,22 @@ public enum SubscriptionMode
 }
 
 /// <summary>
+/// Snapshot of a configuration currently loaded by a running core. Content is
+/// already masked for display and must never contain raw secrets.
+/// </summary>
+public sealed record LoadedCoreConfig(
+    string Core,
+    string Content,
+    string Source,
+    DateTimeOffset CapturedAtUtc,
+    string? Mode = null,
+    IReadOnlyList<string>? Notes = null,
+    string? FilePath = null,
+    string? ProfileName = null,
+    string? PlanHash = null,
+    bool HotReloaded = false);
+
+/// <summary>
 /// Thin integration contract between v2RayN and the v2FlashL implementation.
 /// The contract lives in ServiceLib so upstream code can call it without a
 /// circular project reference. The implementation is registered by the UI at
@@ -29,6 +45,12 @@ public interface IV2FlashLHost
 
     /// <summary>Controller port of the current managed plan, or null for stock cores.</summary>
     int? ClashControllerPort { get; }
+
+    /// <summary>Bridge port of the currently running managed plan (for hot-switch rollback).</summary>
+    int? RunningBridgePort { get; }
+
+    /// <summary>Protect-listener port of the currently running managed plan.</summary>
+    int? RunningProtectPort { get; }
 
     /// <summary>Publishes the prepared plan for the started managed pre-core, if any.</summary>
     Task OnCoreStartedAsync(CoreConfigContext? managedPreContext);
@@ -76,6 +98,32 @@ public interface IV2FlashLHost
     /// </summary>
     string? BuildPreviewMihomoConfig(string? userRulesText);
 
+    /// <summary>
+    /// Snapshot of the Mihomo configuration currently loaded by the running
+    /// managed pair (including the last successful hot-reload). Null when no
+    /// managed pair is running. Secrets are masked.
+    /// </summary>
+    LoadedCoreConfig? GetLoadedMihomoConfig();
+
+    /// <summary>
+    /// Snapshot of the adapted Xray configuration currently loaded by the
+    /// running managed pair. Null when no managed pair is running. Secrets are masked.
+    /// </summary>
+    LoadedCoreConfig? GetLoadedXrayConfig();
+
+    /// <summary>
+    /// Raw YAML of the currently running Mihomo configuration for in-memory
+    /// rollback of a failed profile hot-switch. Secrets are NOT masked: never
+    /// display, log or export this value. Null when no managed pair is running.
+    /// </summary>
+    string? GetRunningMihomoYaml();
+
+    /// <summary>
+    /// Called after a failed profile hot-switch was rolled back to the old pair;
+    /// updates the "loaded at" metadata so the UI does not show stale load times.
+    /// </summary>
+    void OnHotSwitchRolledBack();
+
     /// <summary>True when the application works only in TUN mode.</summary>
     bool IsTunOnlyMode { get; }
 
@@ -88,8 +136,37 @@ public interface IV2FlashLHost
     /// <summary>Human-readable state of the OS egress guard, already sanitized.</summary>
     string? EgressGuardStatus { get; }
 
+    /// <summary>
+    /// True when a managed Mihomo+TUN pair is running and its TUN settings
+    /// match the candidate context, so the profile can be switched by
+    /// restarting Xray only and hot-reloading Mihomo in place.
+    /// </summary>
+    bool IsRunningTunCompatible(CoreConfigContext? preContext);
+
+    /// <summary>
+    /// Shows a blocking error dialog to the user (critical start/rollback failures).
+    /// </summary>
+    Task ShowErrorAsync(string message);
+
+    /// <summary>
+    /// Tries to apply changed rules / routing mode to the running Mihomo
+    /// instance without restarting the cores or recreating the TUN adapter.
+    /// Returns failure when no managed plan is running or TUN settings changed;
+    /// callers then fall back to a full core reload.
+    /// </summary>
+    Task<RetResult> TryHotReloadConfigAsync();
+
     /// <summary>Disarms the OS egress guard immediately (button / app exit).</summary>
     Task<RetResult> DisarmHardKillSwitchAsync();
+
+    /// <summary>
+    /// Arms the hard egress guard for the duration of a planned pair/TUN
+    /// transition (full reload), so the gap between stopping the old pair and
+    /// starting the new one cannot send traffic directly. Returns success
+    /// without arming when the guard is disabled (soft mode). On a successful
+    /// start OnCoreStartedAsync clears the guard; on failure it is kept.
+    /// </summary>
+    Task<RetResult> ArmTransitionGuardAsync();
 
     /// <summary>Removes rules left by a previous crashed run; call once at startup.</summary>
     Task RecoverEgressGuardAsync();

@@ -41,6 +41,8 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         menuFullConfigTemplate.Click += MenuFullConfigTemplate_Click;
         menuV2FlashLRules.Click += MenuV2FlashLRules_Click;
         menuV2FlashLGlobalRules.Click += MenuV2FlashLGlobalRules_Click;
+        menuV2FlashLShowMihomo.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
+        menuV2FlashLShowXray.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
         menuV2RayNGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.UpstreamRepositoryUrl);
         menuV2FlashLGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.RepositoryUrl);
         menuV2FlashLOnboarding.Click += async (_, _) =>
@@ -49,6 +51,8 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
             await new V2FlashLDocWindow(V2FlashLDocs.KillSwitchTitle, V2FlashLDocs.KillSwitchBody).ShowDialog(this);
         menuV2FlashLRulesHelp.Click += async (_, _) =>
             await new V2FlashLUserRulesWindow().ShowDialog(this);
+        menuAbout.Click += MenuAbout_Click;
+        menuV2FlashLDisarmKillSwitch.Click += MenuV2FlashLDisarmKillSwitch_Click;
         menuV2FlashLDiagnosticLog.Click += MenuV2FlashLDiagnosticLog_Click;
         menuV2FlashLVpnDiagnostics.Click += MenuV2FlashLVpnDiagnostics_Click;
 
@@ -614,6 +618,19 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         RestoreUI();
     }
 
+    private async void MenuAbout_Click(object? sender, RoutedEventArgs e)
+    {
+        var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+        var text = string.Join(Environment.NewLine,
+            $"{Global.DisplayName} {Utils.GetDisplayVersion()}",
+            $"База: v2RayN {V2FlashLConstants.BaseVersion}",
+            $"Версия сборки: {Utils.GetVersionInfoFull()} ({arch})",
+            $"Канал обновлений: {V2FlashLConstants.UpdateRepository}",
+            $"Репозиторий: {V2FlashLConstants.RepositoryUrl}",
+            "Лицензия: GPL-3.0");
+        await UI.ShowInfo(text);
+    }
+
     private void AddHelpMenuItem()
     {
         var coreInfo = CoreInfoManager.Instance.GetCoreInfo();
@@ -662,6 +679,12 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
             case V2FlashLConfigEditorChoice.GlobalRules:
                 await new V2FlashLUserRulesWindow(globalRules: true).ShowDialog(this);
                 break;
+            case V2FlashLConfigEditorChoice.ViewLoadedMihomo:
+                await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
+                break;
+            case V2FlashLConfigEditorChoice.ViewLoadedXray:
+                await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
+                break;
         }
     }
 
@@ -669,6 +692,28 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
     {
         var window = new V2FlashLUserRulesWindow(globalRules: true);
         await window.ShowDialog(this);
+    }
+
+    private async void MenuV2FlashLDisarmKillSwitch_Click(object? sender, RoutedEventArgs e)
+    {
+        menuV2FlashLDisarmKillSwitch.IsEnabled = false;
+        try
+        {
+            var result = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            NoticeManager.Instance.Enqueue(result.Success
+                ? "Kill Switch снят или не был активен."
+                : $"Не удалось снять Kill Switch: {result.Msg}");
+        }
+        catch (Exception ex)
+        {
+            NoticeManager.Instance.Enqueue($"Не удалось снять Kill Switch: {ex.Message}");
+        }
+        finally
+        {
+            StatusBarViewModel.Instance.RefreshKillSwitchStatus();
+            StatusBarViewModel.Instance.RefreshHealth();
+            menuV2FlashLDisarmKillSwitch.IsEnabled = true;
+        }
     }
 
     private void MenuV2FlashLDiagnosticLog_Click(object? sender, RoutedEventArgs e)

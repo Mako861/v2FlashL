@@ -6,12 +6,12 @@ namespace ServiceLib.V2FlashL;
 /// </summary>
 public static class V2FlashLConstants
 {
-    public const string ProductName = "v2FlashL";
-    public const string RepositoryUrl = "https://github.com/Mako861/v2FlashL";
+    public const string ProductName = "v2Flux";
+    public const string RepositoryUrl = "https://github.com/Mako861/v2Flux";
     public const string UpstreamRepositoryUrl = "https://github.com/2dust/v2rayN";
-    public const string UpdateRepository = "Mako861/v2FlashL";
+    public const string UpdateRepository = "Mako861/v2Flux";
     public const string BaseVersion = "8.0.5";
-    public const string DisplayVersion = BaseVersion + "-06";
+    public const string DisplayVersion = BaseVersion + "-11";
     public const string UserAgentPrefix = "v2FlashL/";
     public const string LegacyUserAgentPrefix = "v2rayN/";
 

@@ -36,23 +36,51 @@ public partial class App : Application
                     var ok = await AppManager.Instance.WindowDialog.ShowDialogAsync(viewModel);
                     return ok == true ? viewModel.SelectedMode : null;
                 };
+                V2FlashLHostImpl.ErrorDialogHandler = async message =>
+                {
+                    // Critical failures may originate from a background load;
+                    // show the modal dialog on the UI thread and await its close.
+                    var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Dispatcher.UIThread.Post(async () =>
+                    {
+                        try
+                        {
+                            await UI.ShowInfo(message);
+                            tcs.TrySetResult();
+                        }
+                        catch (Exception ex)
+                        {
+                            tcs.TrySetException(ex);
+                        }
+                    });
+                    await tcs.Task;
+                };
                 DataContext = StatusBarViewModel.Instance;
             }
 
-            if (!Design.IsDesignMode && ConfigTextHandler.Config.UiItem.CurrentLanguage.IsNullOrEmpty())
+            if (!Design.IsDesignMode && (ConfigTextHandler.Config.UiItem.CurrentLanguage.IsNullOrEmpty()
+                || ConfigTextHandler.Config.V2FlashLItem?.HardKillSwitchIntroShown != true
+                || ConfigTextHandler.Config.V2FlashLItem?.OnboardingShown != true))
             {
-                var languageWindow = new FirstRunLanguageWindow();
-                desktop.MainWindow = languageWindow;
+                var setup = new FirstRunLanguageWindow();
+                desktop.MainWindow = setup;
                 desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                languageWindow.Closed += (_, _) =>
+                setup.Closed += (_, _) =>
                 {
+                    if (!setup.Completed)
+                    {
+                        desktop.Shutdown();
+                        return;
+                    }
                     RefreshTrayMenu();
-                    ShowKillSwitchIntroThenMain(viewLocator, desktop);
+                    CreateMainWindow(viewLocator, desktop);
+                    desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
                 };
             }
             else
             {
-                ShowKillSwitchIntroThenMain(viewLocator, desktop);
+                CreateMainWindow(viewLocator, desktop);
+                desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
             }
 
             if (OperatingSystem.IsMacOS())
@@ -90,48 +118,6 @@ public partial class App : Application
         items[6].Header = ResUI.menuAddServerViaClipboard;
         items[7].Header = ResUI.menuSubUpdate;
         items[9].Header = ResUI.menuExit;
-    }
-
-    private static void ShowKillSwitchIntroThenMain(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
-    {
-        if (ConfigTextHandler.Config.V2FlashLItem?.HardKillSwitchIntroShown == true)
-        {
-            ShowOnboardingThenMain(viewLocator, desktop);
-            return;
-        }
-
-        var intro = new HardKillSwitchIntroWindow();
-        desktop.MainWindow = intro;
-        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        intro.Closed += (_, _) =>
-        {
-            (Current as App)?.RefreshTrayMenu();
-            ShowOnboardingThenMain(viewLocator, desktop);
-        };
-        intro.Show();
-    }
-
-    private static void ShowOnboardingThenMain(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
-    {
-        if (ConfigTextHandler.Config.V2FlashLItem?.OnboardingShown == true)
-        {
-            CreateMainWindow(viewLocator, desktop);
-            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
-            return;
-        }
-
-        var docs = new V2FlashLDocWindow(
-            V2FlashLDocs.SubscriptionTitle,
-            V2FlashLDocs.SubscriptionBody,
-            markOnboardingShown: true);
-        desktop.MainWindow = docs;
-        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        docs.Closed += (_, _) =>
-        {
-            CreateMainWindow(viewLocator, desktop);
-            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
-        };
-        docs.Show();
     }
 
     private static void CreateMainWindow(SimpleViewLocator viewLocator, IClassicDesktopStyleApplicationLifetime desktop)
@@ -265,7 +251,7 @@ public partial class App : Application
     {
         if (V2FlashLHost.Current.IsHardKillSwitchArmed)
         {
-            NoticeManager.Instance.SendMessageEx("Kill Switch снимается. После закрытия v2FlashL трафик пойдёт через сеть пользователя.");
+            NoticeManager.Instance.SendMessageEx("Kill Switch снимается. После закрытия v2Flux трафик пойдёт через сеть пользователя.");
             await V2FlashLHost.Current.OnAppClosingAsync();
         }
         await AppManager.Instance.AppExitAsync(false);

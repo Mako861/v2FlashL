@@ -84,6 +84,8 @@ public class UserRulesDocumentTests
     [Arguments(@"PROCESS-PATH-REGEX,^C:\\Games\\.*\.exe$,PROXY")]
     [Arguments("PROCESS-NAME-REGEX,^game.*,PROXY")]
     [Arguments(@"DOMAIN-REGEX,^example\.com$,DIRECT")]
+    [Arguments("DOMAIN-REGEX,^a{1,2}$,DIRECT")]
+    [Arguments("PROCESS-NAME-REGEX,^x,no-resolve$,PROXY")]
     public async Task ValidationAcceptsValidRules(string line)
     {
         var entries = UserRulesDocument.Parse(line, Proxy);

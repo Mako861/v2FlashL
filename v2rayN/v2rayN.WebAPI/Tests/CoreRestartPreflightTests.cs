@@ -49,6 +49,89 @@ public class CoreRestartPreflightTests
     }
 
     [Test]
+    public async Task RestartCandidateValidationRunsBeforeTheRunningCoreIsStopped()
+    {
+        var order = new List<string>();
+        var preflight = CoreLaunchPreflight.Validate(
+            new ProfileItem { IndexId = "profile-1" },
+            CreateBuiltContext(valid: false),
+            _ => null);
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () =>
+            {
+                order.Add("preflight");
+                return Task.FromResult(preflight);
+            },
+            () =>
+            {
+                order.Add("stop");
+                return Task.CompletedTask;
+            },
+            () => order.Add("stopped"),
+            _ =>
+            {
+                order.Add("launch");
+                return Task.FromResult(OperationView.Ok(ApiMessageKeys.CoreStarted));
+            });
+
+        await result.Code.Should().BeEqualTo("profile_validation_failed");
+        await order.SequenceEqual(["preflight"]).Should().BeTrue();
+    }
+
+    [Test]
+    public async Task CandidateConfigGenerationFailureIsReportedBeforeTheRunningCoreIsStopped()
+    {
+        var order = new List<string>();
+        var preflight = new CoreLaunchPreflightResult(
+            new ProfileItem { IndexId = "profile-1" },
+            CreateBuiltContext(withPreSocks: true),
+            OperationView.Fail("profile_config_generation_failed", ApiMessageKeys.ProfileInvalid,
+                new { detail = "pre-core template rejected" }));
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () =>
+            {
+                order.Add("preflight");
+                return Task.FromResult(preflight);
+            },
+            () =>
+            {
+                order.Add("stop");
+                return Task.CompletedTask;
+            },
+            () => order.Add("stopped"),
+            _ =>
+            {
+                order.Add("launch");
+                return Task.FromResult(OperationView.Ok(ApiMessageKeys.CoreStarted));
+            });
+
+        await result.Code.Should().BeEqualTo("profile_config_generation_failed");
+        await order.SequenceEqual(["preflight"]).Should().BeTrue();
+    }
+
+    [Test]
+    public async Task CandidateConfigsAreGeneratedForEveryContextBeforeAnyLaunch()
+    {
+        var generated = new List<ECoreType>();
+        var failure = await CoreLaunchPreflight.GenerateCandidateConfigsAsync(
+            CreateBuiltContext(withPreSocks: true),
+            context =>
+            {
+                generated.Add(context.RunCoreType);
+                return Task.FromResult<OperationView?>(context.RunCoreType == ECoreType.mihomo
+                    ? OperationView.Fail("profile_config_generation_failed", ApiMessageKeys.ProfileInvalid,
+                        new { detail = "pre-core template rejected" })
+                    : null);
+            });
+
+        await (failure is not null).Should().BeTrue();
+        await failure!.Code.Should().BeEqualTo("profile_config_generation_failed");
+        await generated.SequenceEqual([ECoreType.Xray, ECoreType.mihomo]).Should().BeTrue();
+    }
+
+    [Test]
     public async Task ValidRestartStopsThenLaunchesThePreflightedContext()
     {
         var profile = new ProfileItem { IndexId = "profile-1" };
@@ -83,6 +166,157 @@ public class CoreRestartPreflightTests
         await coreRunning.Should().BeTrue();
         await result.Success.Should().BeTrue();
         await result.MessageKey.Should().BeEqualTo(ApiMessageKeys.CoreRestarted);
+    }
+
+    [Test]
+    public async Task RestartRunsPreflightStopAndLaunchInThatOrder()
+    {
+        var profile = new ProfileItem { IndexId = "profile-1" };
+        var preflight = CoreLaunchPreflight.Validate(profile, CreateBuiltContext(), _ => null);
+        var sequence = new List<string>();
+        CoreLaunchPreflightResult? launchedPlan = null;
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () =>
+            {
+                sequence.Add("preflight");
+                return Task.FromResult(preflight);
+            },
+            () =>
+            {
+                sequence.Add("stop");
+                return Task.CompletedTask;
+            },
+            () => sequence.Add("stopped"),
+            plan =>
+            {
+                sequence.Add("launch");
+                launchedPlan = plan;
+                return Task.FromResult(OperationView.Ok(ApiMessageKeys.CoreStarted,
+                    new { profileId = plan.Profile.IndexId }));
+            });
+
+        await sequence.SequenceEqual(["preflight", "stop", "stopped", "launch"]).Should().BeTrue();
+        await ReferenceEquals(launchedPlan, preflight).Should().BeTrue();
+        await result.Success.Should().BeTrue();
+    }
+
+    [Test]
+    public async Task FailedLaunchRestartsThePreviouslyValidatedProfile()
+    {
+        var profile = new ProfileItem { IndexId = "profile-1" };
+        var preflight = CoreLaunchPreflight.Validate(profile, CreateBuiltContext(), _ => null);
+        var restoreCalled = false;
+        var restoredProfileId = string.Empty;
+        var previousProfileRunning = false;
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () => Task.FromResult(preflight),
+            () =>
+            {
+                previousProfileRunning = false;
+                return Task.CompletedTask;
+            },
+            () => { },
+            _ => Task.FromResult(OperationView.Fail("core_start_failed", ApiMessageKeys.CoreStartFailed,
+                new { profileId = profile.IndexId, detail = "LoadCore returned false.", processIds = Array.Empty<int>() })),
+            plan =>
+            {
+                restoreCalled = true;
+                restoredProfileId = plan.Profile.IndexId;
+                previousProfileRunning = true;
+                return Task.FromResult(OperationView.Ok(ApiMessageKeys.CoreStarted));
+            });
+
+        await result.Success.Should().BeFalse();
+        await result.Code.Should().BeEqualTo("core_start_failed");
+        await result.MessageKey.Should().BeEqualTo(ApiMessageKeys.CoreStartFailed);
+        await restoreCalled.Should().BeTrue();
+        await restoredProfileId.Should().BeEqualTo(profile.IndexId);
+        await previousProfileRunning.Should().BeTrue();
+        await ((bool)DataOf(result)["previousRuntimeRestored"]!).Should().BeTrue();
+        await DetailOf(result).Should().Contain("previous working profile was restarted");
+    }
+
+    [Test]
+    public async Task FailedLaunchAndFailedRecoveryReportsThatTheWorkingProfileWasNotRestored()
+    {
+        var profile = new ProfileItem { IndexId = "profile-1" };
+        var preflight = CoreLaunchPreflight.Validate(profile, CreateBuiltContext(), _ => null);
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () => Task.FromResult(preflight),
+            () => Task.CompletedTask,
+            () => { },
+            _ => Task.FromResult(OperationView.Fail("core_start_failed", ApiMessageKeys.CoreStartFailed,
+                new { profileId = profile.IndexId, detail = "The Core process did not open its configured proxy listener." })),
+            _ => Task.FromResult(OperationView.Fail("proxy_port_in_use", ApiMessageKeys.CorePortInUse,
+                new { detail = "port 10808 is still in use" })));
+
+        await result.Success.Should().BeFalse();
+        await result.Code.Should().BeEqualTo("core_start_failed");
+        await ((bool)DataOf(result)["previousRuntimeRestored"]!).Should().BeFalse();
+        await DataOf(result)["restoreCode"].Should().BeEqualTo("proxy_port_in_use");
+        await DetailOf(result).Should().Contain("previous working profile was not restored");
+        await DetailOf(result).Should().Contain("port 10808 is still in use");
+    }
+
+    [Test]
+    public async Task RejectedLoadCoreIsNeverReportedAsAStartedCore()
+    {
+        var listenerProbed = false;
+        var attempt = await CoreLaunchOutcome.LoadAndConfirmAsync(
+            () => Task.FromResult(false),
+            () => { },
+            () =>
+            {
+                listenerProbed = true;
+                return Task.FromResult(true);
+            },
+            () => [123, 456]);
+
+        await attempt.LoadSucceeded.Should().BeFalse();
+        await attempt.Started.Should().BeFalse();
+        await listenerProbed.Should().BeFalse();
+        await attempt.FailureDetail.Should().Contain("rejected");
+        await CoreLaunchOutcome.IsStarted(loadSucceeded: false, listenerOpened: true, trackedProcessCount: 1)
+            .Should().BeFalse();
+    }
+
+    [Test]
+    public async Task RestartWithRejectedLoadCoreRestoresThePreviousProfile()
+    {
+        var profile = new ProfileItem { IndexId = "profile-1" };
+        var preflight = CoreLaunchPreflight.Validate(profile, CreateBuiltContext(), _ => null);
+        var restoreCalled = false;
+
+        var result = await CoreRestartFlow.ExecuteAsync(
+            () => Task.FromResult(preflight),
+            () => Task.CompletedTask,
+            () => { },
+            async _ =>
+            {
+                var attempt = await CoreLaunchOutcome.LoadAndConfirmAsync(
+                    () => Task.FromResult(false),
+                    () => { },
+                    () => Task.FromResult(true),
+                    () => [123]);
+                return attempt.Started
+                    ? OperationView.Ok(ApiMessageKeys.CoreStarted)
+                    : OperationView.Fail("core_start_failed", ApiMessageKeys.CoreStartFailed,
+                        new { detail = attempt.FailureDetail });
+            },
+            _ =>
+            {
+                restoreCalled = true;
+                return Task.FromResult(OperationView.Ok(ApiMessageKeys.CoreStarted));
+            });
+
+        await result.Success.Should().BeFalse();
+        await result.Code.Should().BeEqualTo("core_start_failed");
+        await restoreCalled.Should().BeTrue();
+        await ((bool)DataOf(result)["previousRuntimeRestored"]!).Should().BeTrue();
+        await DetailOf(result).Should().Contain("CoreManager rejected");
     }
 
     [Test]
@@ -144,9 +378,16 @@ public class CoreRestartPreflightTests
         await coreRunning.Should().BeTrue();
     }
 
+    private static IReadOnlyDictionary<string, object?> DataOf(OperationView result) =>
+        (IReadOnlyDictionary<string, object?>)result.Data!;
+
+    private static string DetailOf(OperationView result) =>
+        DataOf(result)["detail"]?.ToString() ?? string.Empty;
+
     private static CoreConfigContextBuilderAllResult CreateBuiltContext(
         bool isTunEnabled = false,
-        bool valid = true)
+        bool valid = true,
+        bool withPreSocks = false)
     {
         var validator = valid
             ? NodeValidatorResult.Empty()
@@ -160,6 +401,14 @@ public class CoreRestartPreflightTests
                     IsTunEnabled = isTunEnabled,
                 },
                 validator),
-            null);
+            withPreSocks
+                ? new CoreConfigContextBuilderResult(
+                    new CoreConfigContext
+                    {
+                        Node = new ProfileItem(),
+                        RunCoreType = ECoreType.mihomo,
+                    },
+                    NodeValidatorResult.Empty())
+                : null);
     }
 }

@@ -9,19 +9,19 @@ public static class MihomoConfigGenerator
 {
     public const string ProxyName = "→ Xray";
 
-    private static readonly string[] ResolverIps = ["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "94.140.14.14", "94.140.15.15"];
 
     public static string Generate(MihomoGenerationInput input)
     {
         var tun = input.Tun ?? new TunSettings();
         if (tun.DnsMode is not ("fake-ip" or "redir-host")) throw new ArgumentException("Unsupported DNS enhanced mode.");
+        if (tun.TunDnsMode is not (null or "disabled" or "native" or "hijack")) throw new ArgumentException("Unsupported TUN DNS mode.");
         if (Convert.FromBase64String(input.Plan.ProtectKeyBase64).Length != 16) throw new ArgumentException("AES-128 protect key must contain exactly 16 bytes.");
         if (input.ControllerPort is < 1 or > 65535 || input.ControllerPort == input.Plan.BridgePort || input.ControllerPort == input.Plan.ProtectPort)
             throw new ArgumentException("Invalid or conflicting controller port.");
         var serverValues = input.ServerDomainsOrIps ?? [];
         var report = input.ConvertedRules.Report;
         var builder = new StringBuilder();
-        builder.AppendLine($"# v2FlashL routing conversion: skipped={report.Skipped.Count}, incomplete={Bool(report.Incomplete)}");
+        builder.AppendLine($"# v2Flux routing conversion: skipped={report.Skipped.Count}, incomplete={Bool(report.Incomplete)}");
         builder.AppendLine("mode: rule");
         builder.AppendLine($"ipv6: {Bool(tun.IPv6)}");
         builder.AppendLine("log-level: info");
@@ -39,6 +39,12 @@ public static class MihomoConfigGenerator
         builder.AppendLine("  auto-detect-interface: true");
         if (!OperatingSystem.IsMacOS()) builder.AppendLine($"  device: {Quote(tun.Device)}");
         builder.AppendLine($"  mtu: {tun.Mtu}");
+        if (tun.TunDnsMode is { } tunDnsMode)
+        {
+            // System DNS handling of sing-tun: disabled / native / hijack.
+            // This is separate from dns.enhanced-mode (fake-ip / redir-host).
+            builder.AppendLine($"  dns-mode: {Quote(tunDnsMode)}");
+        }
         builder.AppendLine("  dns-hijack:");
         builder.AppendLine("    - 'any:53'");
         builder.AppendLine("    - 'tcp://any:53'");
@@ -95,7 +101,7 @@ public static class MihomoConfigGenerator
         builder.AppendLine("    - '+.ip6.arpa'");
         foreach (var value in serverValues.Where(x => !IsIp(x))) builder.AppendLine($"    - {Quote(value)}");
         builder.AppendLine("rules:");
-        builder.AppendLine("  #region v2FlashL system rules");
+        builder.AppendLine("  #region v2Flux system rules");
         var processRule = input.XrayProcessPath.Contains('/') || input.XrayProcessPath.Contains('\\')
             ? $"PROCESS-PATH,{input.XrayProcessPath}"
             : $"PROCESS-NAME,{input.XrayProcessPath}";
@@ -108,14 +114,7 @@ public static class MihomoConfigGenerator
         }
         builder.AppendLine("  - 'GEOSITE,private,DIRECT'");
         builder.AppendLine("  - 'GEOIP,private,DIRECT,no-resolve'");
-        foreach (var resolver in ResolverIps)
-        {
-            if (input.Mode != MihomoMode.Global && HasResolverOverlap(input.ConvertedRules.Lines, IPAddress.Parse(resolver)))
-                builder.AppendLine($"  # warning: subscription IP rule overlaps DNS resolver {resolver}; system DNS takes precedence on ports 53 and 853 only.");
-            foreach (var dnsPort in new[] { 53, 853 })
-                AppendRuleLine(builder, $"AND,((IP-CIDR,{resolver}/32,no-resolve),(DST-PORT,{dnsPort})),DIRECT");
-        }
-        builder.AppendLine("  #endregion v2FlashL system rules");
+        builder.AppendLine("  #endregion v2Flux system rules");
         builder.AppendLine("  #region subscription rules");
         var markerSeen = false;
         if (input.Mode != MihomoMode.Global)
@@ -134,7 +133,7 @@ public static class MihomoConfigGenerator
         var fallback = ProxyName;
         if (input.Mode == MihomoMode.Global)
         {
-            AppendUserRules(builder, input.GlobalUserRules, "v2FlashL global rules", skipEmpty: true);
+            AppendUserRules(builder, input.GlobalUserRules, "v2Flux global rules", skipEmpty: true);
         }
         else
         {
@@ -150,7 +149,7 @@ public static class MihomoConfigGenerator
     }
 
     private static void AppendUserRules(StringBuilder builder, IReadOnlyList<UserRule>? rules,
-        string regionName = "v2FlashL user rules", bool skipEmpty = false)
+        string regionName = "v2Flux user rules", bool skipEmpty = false)
     {
         var active = rules?.Where(x => x.Enabled).ToList() ?? [];
         if (skipEmpty && active.Count == 0) return;
@@ -160,6 +159,13 @@ public static class MihomoConfigGenerator
         {
             var rule = active[i];
             if (XrayRuleConverter.SafeComment(rule.Comment) is { } comment) builder.AppendLine($"  # {comment}");
+            if (rule.Flags is { Count: > 0 })
+            {
+                if (rule.Flags.Any(flag => !string.Equals(flag, "no-resolve", StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException("Only the no-resolve flag is supported for user rules.");
+                if (!RuleValueUtil.SupportsNoResolve(rule.Type))
+                    throw new ArgumentException("The no-resolve flag is supported only for IP-CIDR, IP-CIDR6, SRC-IP-CIDR and GEOIP user rules.");
+            }
             var flags = rule.Flags is { Count: > 0 } ? "," + string.Join(',', rule.Flags) : string.Empty;
             var line = $"{rule.Type},{rule.Value},{rule.Policy}{flags}";
             ValidateRuleLine(line);
@@ -182,22 +188,6 @@ public static class MihomoConfigGenerator
             throw new ArgumentException("Mihomo rules must not contain line breaks or control characters.");
         if (line.Split(',', 2)[0].Trim().Equals("MATCH", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Only the generated final rule may use MATCH.");
-    }
-
-    private static bool HasResolverOverlap(IEnumerable<string> rules, IPAddress resolver)
-    {
-        foreach (var line in rules)
-        {
-            if (line.StartsWith('#') || line.EndsWith(",DIRECT", StringComparison.OrdinalIgnoreCase) ||
-                line.EndsWith(",DIRECT,no-resolve", StringComparison.OrdinalIgnoreCase)) continue;
-            // Look at IP matchers in both simple and compound rules. This may also flag
-            // a more specific compound rule whose other predicates exclude DNS traffic.
-            foreach (Match match in Regex.Matches(line, @"(?:^|\()IP-CIDR,([^,)]+),", RegexOptions.CultureInvariant))
-            {
-                if (IPNetwork.TryParse(match.Groups[1].Value, out var network) && network.Contains(resolver)) return true;
-            }
-        }
-        return false;
     }
 
     private static bool IsIp(string value)

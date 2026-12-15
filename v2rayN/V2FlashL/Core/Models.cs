@@ -71,7 +71,8 @@ public sealed record TunSettings(
     string Device = "v2flashl_tun",
     string FakeIpRange = "198.18.0.1/16",
     bool AutoRoute = true,
-    bool IPv6 = false);
+    bool IPv6 = false,
+    string? TunDnsMode = null);
 
 public sealed record UserRule(
     string Type,

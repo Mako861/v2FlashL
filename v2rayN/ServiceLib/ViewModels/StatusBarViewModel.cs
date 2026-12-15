@@ -116,6 +116,36 @@ public partial class StatusBarViewModel : MyReactiveObject
     public partial string HealthTooltip { get; set; }
 
     [Reactive]
+    public partial string HealthTitle { get; set; }
+
+    [Reactive]
+    public partial string HealthDetail { get; set; }
+
+    [Reactive]
+    public partial bool IsHealthBusy { get; set; }
+
+    [Reactive]
+    public partial string HealthBusyDetail { get; set; }
+
+    private int _healthBusyCount;
+
+    private void BeginHealthBusy(string detail)
+    {
+        _healthBusyCount++;
+        HealthBusyDetail = detail;
+        IsHealthBusy = true;
+    }
+
+    private void EndHealthBusy()
+    {
+        if (--_healthBusyCount == 0)
+        {
+            IsHealthBusy = false;
+            RefreshHealth();
+        }
+    }
+
+    [Reactive]
     public partial bool KillSwitchOn { get; set; }
 
     [Reactive]
@@ -136,6 +166,9 @@ public partial class StatusBarViewModel : MyReactiveObject
         _config.V2FlashLItem ??= new();
         HealthText = "ℹ️ Проверка состояния клиента…";
         HealthTooltip = "Проверяем состояние TUN, ядер и Kill Switch.";
+        HealthTitle = "Проверка состояния клиента…";
+        HealthDetail = HealthTooltip;
+        HealthBusyDetail = "Применяем изменения…";
         _config.SystemProxyItem.SysProxyType = ESysProxyType.ForcedClear;
         KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
         RefreshKillSwitchStatus();
@@ -202,11 +235,16 @@ public partial class StatusBarViewModel : MyReactiveObject
             {
                 NoticeManager.Instance.SendMessageEx($"Не удалось снять Kill Switch: {disarm.Msg}. Сеть может оставаться заблокированной — проверьте статус и команды восстановления.");
             }
+            else if (KillSwitchOn)
+            {
+                var hard = _config.V2FlashLItem?.KillSwitchHard == true;
+                NoticeManager.Instance.SendMessageEx(hard
+                    ? "Kill Switch активен (hard): при сбое ядер/TUN прямой выход блокируется. Снятие — переключателем или меню v2Flux."
+                    : "Kill Switch активен (soft): при сбое ядер/TUN пара останавливается, но прямой выход в сеть не блокируется. Для блокировки включите Hard Kill Switch в настройках.");
+            }
             else
             {
-                NoticeManager.Instance.SendMessageEx(KillSwitchOn
-                    ? "Kill Switch активен. Пока v2FlashL запущен, трафик идёт только по правилам; при сбое — никуда."
-                    : "Kill Switch снят. Трафик идёт через сеть пользователя.");
+                NoticeManager.Instance.SendMessageEx("Kill Switch снят. Настройка сохранена; работающий VPN не перезапускался.");
             }
         });
         ExportDiagnosticLogCmd = ReactiveCommand.CreateFromTask(ExportDiagnosticLog);
@@ -277,7 +315,10 @@ public partial class StatusBarViewModel : MyReactiveObject
         await ChangeSystemProxyAsync(_config.SystemProxyItem.SysProxyType, false);
         if (KillSwitchOn)
         {
-            NoticeManager.Instance.SendMessageEx("Kill Switch активен (soft). Весь трафик должен идти через v2FlashL; если ядро упадёт, TUN исчезнет. Снять: переключатель в статус-баре или трее.");
+            var hard = _config.V2FlashLItem?.KillSwitchHard == true;
+            NoticeManager.Instance.SendMessageEx(hard
+                ? "Kill Switch активен (hard): при сбое ядер/TUN прямой выход блокируется. Снять: переключатель в статус-баре или трее."
+                : "Kill Switch активен (soft): при сбое ядер/TUN пара останавливается, но прямой выход в сеть не блокируется; снять — переключатель в статус-баре или трее.");
         }
     }
 
@@ -345,7 +386,7 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     private string GetRunningServerToolTipText(string serverInfo)
     {
-        return Utils.IsLinux() ? Global.AppName : serverInfo;
+        return serverInfo;
     }
 
     public async Task<AvailabilityCheckResult?> TestServerAvailability()
@@ -488,6 +529,7 @@ public partial class StatusBarViewModel : MyReactiveObject
         }
 
         await _routingChangeLock.WaitAsync();
+        BeginHealthBusy("Применяем режим маршрутизации…");
         try
         {
             if (selected.Id is V2FlashLRoutingGlobalId or V2FlashLRoutingRulesId)
@@ -508,10 +550,22 @@ public partial class StatusBarViewModel : MyReactiveObject
                         NoticeManager.Instance.SendMessageEx("Не удалось сохранить режим маршрутизации.");
                         return;
                     }
-                    NoticeManager.Instance.SendMessageEx(mode == "global"
-                        ? "v2FlashL: Global — весь трафик через Xray."
-                        : "v2FlashL: Rules — правила из подписки.");
-                    ReloadRequested.Publish();
+                    var modeText = mode == "global"
+                        ? "v2Flux: Global — трафик через Xray, кроме системных исключений и правил Global (RU по умолчанию — напрямую)."
+                        : "v2Flux: Rules — правила из подписки.";
+                    // A running managed pair can switch mode in-place via the
+                    // Mihomo controller without recreating TUN; fall back to a
+                    // full reload only when hot reload is unavailable.
+                    var hotReload = await V2FlashLHost.Current.TryHotReloadConfigAsync();
+                    if (hotReload.Success)
+                    {
+                        NoticeManager.Instance.SendMessageEx(modeText + " Применено без перезапуска ядер.");
+                    }
+                    else
+                    {
+                        NoticeManager.Instance.SendMessageEx(modeText);
+                        ReloadRequested.Publish();
+                    }
                     await DispatcherRefreshIconInteraction.HandleSafe(RxVoid.Default);
                 }
                 return;
@@ -532,6 +586,7 @@ public partial class StatusBarViewModel : MyReactiveObject
         }
         finally
         {
+            EndHealthBusy();
             _routingChangeLock.Release();
         }
     }
@@ -552,6 +607,7 @@ public partial class StatusBarViewModel : MyReactiveObject
             return;
         }
         _tunToggleBusy = true;
+        BeginHealthBusy(EnableTun ? "Настраиваем TUN и запускаем VPN…" : "Останавливаем VPN и отключаем TUN…");
         try
         {
             if (!EnableTun)
@@ -568,9 +624,18 @@ public partial class StatusBarViewModel : MyReactiveObject
                         return;
                     }
                 }
+                // Do not report a direct network if the OS guard could not be
+                // removed: in that case the machine may stay offline, so keep
+                // TUN enabled and show the real error instead.
+                var disarm = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                if (!disarm.Success)
+                {
+                    EnableTun = true;
+                    NoticeManager.Instance.SendMessageEx($"Не удалось снять Kill Switch: {disarm.Msg ?? "неизвестная ошибка"}. TUN остаётся включённым.");
+                    return;
+                }
                 _config.TunModeItem.EnableTun = false;
                 await ConfigTextHandler.SaveConfig();
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
                 await CoreManager.Instance.CoreStop();
                 NoticeManager.Instance.SendMessageEx("TUN отключён. VPN остановлен, трафик идёт напрямую.");
                 return;
@@ -603,7 +668,7 @@ public partial class StatusBarViewModel : MyReactiveObject
         finally
         {
             _tunToggleBusy = false;
-            RefreshHealth();
+            EndHealthBusy();
         }
     }
 
@@ -664,7 +729,7 @@ public partial class StatusBarViewModel : MyReactiveObject
             {
                 ReloadRequested.Publish();
             }
-            NoticeManager.Instance.SendMessageEx("TUN включён. v2FlashL работает только в режиме TUN.");
+            NoticeManager.Instance.SendMessageEx("TUN включён. v2Flux работает только в режиме TUN.");
         }
         finally
         {
@@ -679,7 +744,7 @@ public partial class StatusBarViewModel : MyReactiveObject
         if (host.IsHardKillSwitchArmed)
         {
             HealthText = "⛔ Проблема: сеть заблокирована Kill Switch";
-            HealthTooltip = "Снимите Kill Switch переключателем/кнопкой в настройках";
+            HealthTooltip = "Снимите Kill Switch переключателем в статус-баре или трее либо через меню v2Flux → «Снять Kill Switch сейчас» в главном окне.";
         }
         else if (guardStatus != null && (guardStatus.Contains("error", StringComparison.OrdinalIgnoreCase)
                      || guardStatus.Contains("disarm", StringComparison.OrdinalIgnoreCase)
@@ -709,6 +774,12 @@ public partial class StatusBarViewModel : MyReactiveObject
             HealthText = "✅ VPN запущен";
             HealthTooltip = "Ядра запущены. Чтобы убедиться, что трафик идёт через VPN, откройте «Соединения» и включите «Автообновление» — появление строк означает готовность.";
         }
+
+        // HealthText remains unchanged for existing consumers; the banner uses
+        // an emoji-independent title and the existing actionable tooltip.
+        var separator = HealthText.IndexOf(' ');
+        HealthTitle = separator >= 0 ? HealthText[(separator + 1)..] : HealthText;
+        HealthDetail = HealthTooltip;
     }
 
     public void RefreshKillSwitchStatus()

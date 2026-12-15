@@ -16,6 +16,37 @@ public sealed class PlanState
 
     /// <summary>Controller port baked into this plan's generated Mihomo config.</summary>
     public int ControllerPort { get; set; }
+
+    /// <summary>Fingerprint of the TUN settings used for the running configuration.</summary>
+    public string? TunFingerprint { get; set; }
+
+    /// <summary>Routing mode of the running configuration (Global/Rule).</summary>
+    public string? Mode { get; set; }
+
+    /// <summary>
+    /// Exact adapted Xray JSON generated for this plan. Kept in memory so the UI
+    /// can display the configuration that was actually loaded by Xray.
+    /// </summary>
+    public string? AdaptedXrayJson { get; set; }
+
+    /// <summary>
+    /// Exact Mihomo YAML handed to the core (start file, profile hot-switch or
+    /// hot-reload). Kept in memory because the on-disk configPre.json becomes
+    /// stale after PUT /configs hot-reload.
+    /// </summary>
+    public string? GeneratedMihomoYaml { get; set; }
+
+    /// <summary>When the promoted pair was confirmed running (both core configs loaded).</summary>
+    public DateTimeOffset LoadedAtUtc { get; set; }
+
+    /// <summary>When Mihomo received a newer config via hot-reload, if it happened after start.</summary>
+    public DateTimeOffset? MihomoReloadedAtUtc { get; set; }
+
+    /// <summary>True when the running Mihomo received this YAML via hot-reload after start.</summary>
+    public bool MihomoHotReloaded { get; set; }
+
+    /// <summary>Remarks of the managed profile that produced this plan (display only).</summary>
+    public string? ProfileName { get; set; }
 }
 
 public sealed class PlanStore

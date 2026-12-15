@@ -5,6 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:dd="clr-namespace:v2rayN.Desktop.DesignData"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:converters="using:Avalonia.Data.Converters"
     xmlns:resx="clr-namespace:ServiceLib.Resx;assembly=ServiceLib"
     xmlns:vms="clr-namespace:ServiceLib.ViewModels;assembly=ServiceLib"
     d:DesignHeight="450"
@@ -57,6 +58,75 @@
                 HorizontalAlignment="Left" />
         </WrapPanel>
 
+        <!--  Full selected rule/chain/process; the table cell may ellipsize long rules  -->
+        <Border
+            Margin="0,4,0,0"
+            Padding="8,6"
+            Background="{DynamicResource SemiColorFill1}"
+            BorderBrush="{DynamicResource SemiColorBorder}"
+            BorderThickness="1"
+            CornerRadius="4"
+            DockPanel.Dock="Bottom"
+            IsVisible="{Binding SelectedSource, Converter={x:Static converters:ObjectConverters.IsNotNull}}">
+            <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                <TextBlock
+                    Grid.Row="0"
+                    Grid.Column="0"
+                    Margin="0,0,8,2"
+                    VerticalAlignment="Top"
+                    Text="Правило:" />
+                <SelectableTextBlock
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Margin="0,0,0,2"
+                    FontFamily="Cascadia Mono,Consolas,DejaVu Sans Mono,Monospace"
+                    Text="{Binding SelectedSource.Rule}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Grid.Row="1"
+                    Grid.Column="0"
+                    Margin="0,0,8,2"
+                    VerticalAlignment="Top"
+                    Text="Цепочка:" />
+                <SelectableTextBlock
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Margin="0,0,0,2"
+                    Text="{Binding SelectedSource.Chains}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Grid.Row="2"
+                    Grid.Column="0"
+                    Margin="0,0,8,2"
+                    VerticalAlignment="Top"
+                    Text="Процесс:" />
+                <SelectableTextBlock
+                    Grid.Row="2"
+                    Grid.Column="1"
+                    Margin="0,0,0,2"
+                    Text="{Binding SelectedSource.ProcessDetail}"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    Grid.Row="3"
+                    Grid.Column="1"
+                    Margin="0,0,0,2"
+                    FontSize="{DynamicResource SemiFontSizeSmall}"
+                    Foreground="{DynamicResource SemiColorText3}"
+                    IsVisible="{Binding SelectedSource.RuleHint, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                    Text="{Binding SelectedSource.RuleHint}"
+                    TextWrapping="Wrap" />
+                <Button
+                    x:Name="btnCopySelectedRule"
+                    Grid.Row="4"
+                    Grid.Column="1"
+                    Margin="0,4,0,0"
+                    HorizontalAlignment="Right"
+                    Content="Копировать правило" />
+            </Grid>
+            </ScrollViewer>
+        </Border>
+
         <DataGrid
             x:Name="lstConnections"
             AutoGenerateColumns="False"
@@ -68,6 +138,8 @@
             ItemsSource="{Binding ConnectionItems}">
             <DataGrid.ContextMenu>
                 <ContextMenu>
+                    <MenuItem x:Name="menuCopyRule" Header="Копировать правило" />
+                    <Separator />
                     <MenuItem x:Name="menuConnectionClose" Header="{x:Static resx:ResUI.menuConnectionClose}" />
                     <MenuItem x:Name="menuConnectionCloseAll" Header="{x:Static resx:ResUI.menuConnectionCloseAll}" />
                 </ContextMenu>
@@ -79,7 +151,8 @@
                     Header="{x:Static resx:ResUI.TbSortingHost}"
                     Tag="Host" />
                 <DataGridTemplateColumn
-                    Width="320"
+                    Width="480"
+                    MinWidth="280"
                     Header="Правило"
                     SortMemberPath="Rule"
                     Tag="Rule">
@@ -89,6 +162,8 @@
                                 Margin="{StaticResource MarginLr8}"
                                 VerticalAlignment="Center"
                                 Text="{Binding Rule}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
                                 ToolTip.Tip="{Binding Rule}" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>

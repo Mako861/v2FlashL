@@ -3,39 +3,108 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:dto="clr-namespace:ServiceLib.Models.Dto;assembly=ServiceLib"
-    Title="v2FlashL"
-    Width="460"
-    Height="240"
-    CanResize="False"
-    ShowInTaskbar="True"
-    WindowStartupLocation="CenterScreen">
-    <StackPanel Margin="24" Spacing="14">
-        <TextBlock
-            FontSize="20"
-            FontWeight="SemiBold"
-            Text="Choose interface language" />
-        <TextBlock
-            Opacity="0.8"
-            Text="Выберите язык интерфейса" />
-        <ComboBox
-            x:Name="cmbLanguages"
-            x:DataType="dto:LanguageOption"
-            Width="360"
-            HorizontalAlignment="Left"
-            DisplayMemberBinding="{Binding Display}" />
-        <TextBlock
-            FontSize="12"
-            Opacity="0.7"
-            Text="The language can be changed later in Settings." />
-        <TextBlock
-            x:Name="txtError"
-            Foreground="#D9534F"
-            TextWrapping="Wrap" />
-        <Button
-            x:Name="btnContinue"
-            MinWidth="140"
-            HorizontalAlignment="Right"
-            Content="Continue / Продолжить"
-            IsDefault="True" />
-    </StackPanel>
+    Title="v2Flux – настройка"
+    Width="920" Height="740" MinWidth="680" MinHeight="560"
+    CanResize="True" ShowInTaskbar="True" WindowStartupLocation="CenterScreen">
+    <Window.Styles>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,12,0,0" />
+        </Style>
+        <Style Selector="TextBlock.body">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="LineHeight" Value="23" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="Margin" Value="0,1,0,1" />
+        </Style>
+        <Style Selector="TextBlock.step">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="LineHeight" Value="23" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText1}" />
+            <Setter Property="Margin" Value="4,1,0,1" />
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="LineHeight" Value="21" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource SemiColorText2}" />
+            <Setter Property="Margin" Value="4,4,0,0" />
+        </Style>
+    </Window.Styles>
+    <Grid Margin="28" RowDefinitions="Auto,*,Auto,Auto,Auto" RowSpacing="12">
+        <StackPanel Spacing="4">
+            <TextBlock x:Name="txtStep" FontSize="13" Foreground="{DynamicResource SemiColorText1}" />
+            <TextBlock x:Name="txtTitle" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+        </StackPanel>
+        <Border Grid.Row="1" Padding="24" CornerRadius="10" BorderThickness="1"
+                BorderBrush="{DynamicResource SemiColorBorder}" Background="{DynamicResource SemiColorBackground1}">
+            <ScrollViewer x:Name="scroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <!-- Right margin reserves room for the overlay scrollbar so it never covers text. -->
+                <StackPanel Margin="0,0,34,0" Spacing="14">
+                    <StackPanel x:Name="languagePage" Spacing="14">
+                        <TextBlock FontSize="16" LineHeight="23" TextWrapping="Wrap" Text="Choose interface language / Выберите язык интерфейса" />
+                        <ComboBox x:Name="cmbLanguages" x:DataType="dto:LanguageOption" MinWidth="280"
+                                  HorizontalAlignment="Left" DisplayMemberBinding="{Binding Display}" />
+                        <TextBlock FontSize="14" LineHeight="21" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText1}"
+                                   Text="The language can be changed later in Settings. / Язык можно изменить позже в настройках." />
+                    </StackPanel>
+                    <StackPanel x:Name="killPage" Spacing="6" IsVisible="False">
+                        <TextBlock Classes="section" Margin="0,0,0,0" Text="Что делает Hard Kill Switch" />
+                        <TextBlock Classes="body" Text="v2Flux блокирует сетевой трафик на уровне операционной системы, если во время работы происходит сбой ядер или TUN. В обычном режиме блокировка не включается, чтобы не мешать рабочему туннелю: она срабатывает как fail-closed и не даёт трафику уйти напрямую в сеть." />
+                        <TextBlock Classes="section" Text="Что разрешено" />
+                        <TextBlock Classes="body" Text="Локальный обмен (loopback), интерфейс TUN, локальная сеть LAN (доступ к серверам в LAN и подключения других устройств к серверам на этом устройстве), DHCP. Всё остальное блокируется." />
+                        <TextBlock Classes="section" Text="Реализация" />
+                        <TextBlock Classes="body" Text="Windows – Windows Filtering Platform (динамическая сессия), Linux – nftables. Требуются права администратора/root. На Windows динамическая сессия снимается автоматически при завершении процесса." />
+                        <TextBlock Classes="section" Text="Как снять блокировку" />
+                        <TextBlock Classes="body" Text="Переключателем Kill Switch в нижней строке статус-бара и в трее или пунктом меню v2Flux → «Снять Kill Switch сейчас» в главном окне. При закрытии программы блокировка снимается, и трафик снова идёт через сеть пользователя. Если блокировка не нужна, её можно включить позже в настройках." />
+                        <TextBlock Classes="section" Text="Почему всё таки стоит включить" />
+                        <TextBlock Classes="body" Text="Soft Kill Switch останавливает ядра и показывает ошибку, но при сбое TUN или падении ядра трафик может вернуться в обычную сеть, если вы не сразу заметили, что VPN отключился. Hard Kill Switch закрывает прямой выход на уровне операционной системы и держит его закрытым, пока вы не восстановите подключение или не снимете блокировку. Это защищает от утечки IP и DNS в момент аварии и особенно полезно в недоверенных сетях. Включайте hard, если готовы к тому, что при сбое сеть останется заблокированной до вашего решения; если важнее автоматический возврат в интернет, оставьте soft. На Windows при аварийном завершении самого приложения защита снимается вместе с процессом." />
+                        <TextBlock Classes="section" Text="Если пропала сеть" />
+                        <TextBlock Classes="step" Text="1. Выключите Kill Switch в нижней строке статус-бара или в трее — блокировка снимается." />
+                        <TextBlock Classes="step" Text="2. Если не помогло: меню v2Flux → «Снять Kill Switch сейчас» в главном окне." />
+                        <TextBlock Classes="step" Text="3. Перезапустите v2Flux: при выходе и успешном старте блокировка снимается автоматически." />
+                        <TextBlock Classes="step" Text="4. Аварийно: Linux – sudo nft delete table inet v2flashl; Windows – закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
+                        <TextBlock Classes="note" Text="Если сеть не вернулась, проверьте сторонний фаервол/антивирус и перезагрузите устройство." />
+                    </StackPanel>
+                    <StackPanel x:Name="docPage" Spacing="2" IsVisible="False" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+        <!-- The opt-in control lives in its own block, separate from the
+             scrollable explanation: it stays visible while the user reads. -->
+        <Border
+            x:Name="hardChoicePanel"
+            Grid.Row="2"
+            Margin="0,2,0,0"
+            Padding="16,11"
+            CornerRadius="10"
+            BorderThickness="1"
+            BorderBrush="{DynamicResource SemiColorBorder}"
+            Background="{DynamicResource SemiColorFill1}"
+            IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource SemiColorText0}" Text="Осознанное включение Hard Kill Switch" />
+                    <TextBlock FontSize="12" LineHeight="18" TextWrapping="Wrap" Foreground="{DynamicResource SemiColorText2}"
+                               Text="Soft Kill Switch включён по умолчанию. Hard выключен и включается только вашим выбором: при сбое сеть останется заблокированной до вашего решения." />
+                </StackPanel>
+                <CheckBox
+                    x:Name="chkEnableHard"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    MinWidth="270"
+                    FontSize="15"
+                    Content="Осознанно включить Hard Kill Switch" />
+            </Grid>
+        </Border>
+        <TextBlock Grid.Row="3" x:Name="txtError" FontSize="14" Foreground="{DynamicResource SemiColorDanger}" TextWrapping="Wrap" />
+        <StackPanel Grid.Row="4" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="10">
+            <Button x:Name="btnBack" MinWidth="120" Content="Назад" />
+            <Button x:Name="btnContinue" MinWidth="140" Content="Продолжить" IsDefault="True" />
+        </StackPanel>
+    </Grid>
 </Window>
