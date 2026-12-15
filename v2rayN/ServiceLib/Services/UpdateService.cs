@@ -86,15 +86,15 @@ public partial class UpdateService(DownloadService downloadService, Config confi
 #if V2RAYN_IS_AOT
             suffix += "-aot";
 #endif
-            return new($"win-{arch}", $"v2FlashL-windows-{fileArch}{suffix}.zip");
+            return new($"win-{arch}", $"v2Flux-windows-{fileArch}{suffix}.zip");
         }
         if (platform == OSPlatform.Linux)
         {
-            return new($"linux-{arch}", $"v2FlashL-linux-{fileArch}.zip");
+            return new($"linux-{arch}", $"v2Flux-linux-{fileArch}.zip");
         }
         if (platform == OSPlatform.OSX)
         {
-            return new($"osx-{arch}", $"v2FlashL-macos-{fileArch}.zip");
+            return new($"osx-{arch}", $"v2Flux-macos-{fileArch}.zip");
         }
         return null;
     }

@@ -9,10 +9,10 @@ import build  # noqa: E402
 
 class ReleaseNotesTests(unittest.TestCase):
     assets = [
-        {"name": "v2FlashL-windows-64-desktop.zip"},
-        {"name": "v2FlashL-windows-arm64-desktop.zip"},
-        {"name": "v2FlashL-linux-64.zip"},
-        {"name": "v2FlashL-linux-arm64.zip"},
+        {"name": "v2Flux-windows-64-desktop.zip"},
+        {"name": "v2Flux-windows-arm64-desktop.zip"},
+        {"name": "v2Flux-linux-64.zip"},
+        {"name": "v2Flux-linux-arm64.zip"},
     ]
 
     def test_single_header_and_one_list_entry_per_asset(self):
@@ -28,6 +28,14 @@ class ReleaseNotesTests(unittest.TestCase):
 
         self.assertTrue(notes.startswith("# v2Flux 8.0.5-07 (8.0.5.7)\n"))
         self.assertLess(notes.index("# v2Flux"), notes.index("- `"))
+
+    def test_package_names_use_v2flux(self):
+        self.assertEqual(
+            ("v2Flux-windows-64", "v2Flux-windows-64-desktop.zip", "windows", "x64"),
+            build.package_names("win-x64"))
+        self.assertEqual(
+            ("v2Flux-linux-arm64", "v2Flux-linux-arm64.zip", "linux", "arm64"),
+            build.package_names("linux-arm64"))
 
 
 if __name__ == "__main__":

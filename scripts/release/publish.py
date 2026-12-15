@@ -23,10 +23,10 @@ CHECKSUMS = "SHA256SUMS.txt"
 NOTES = "RELEASE_NOTES.md"
 # Filename and extraction directory are part of the GUI updater's contract.
 TARGETS = {
-    "win-x64": ("v2FlashL-windows-64-desktop.zip", "windows", "x64", "v2FlashL-windows-64"),
-    "win-arm64": ("v2FlashL-windows-arm64-desktop.zip", "windows", "arm64", "v2FlashL-windows-arm64"),
-    "linux-x64": ("v2FlashL-linux-64.zip", "linux", "x64", "v2FlashL-linux-64"),
-    "linux-arm64": ("v2FlashL-linux-arm64.zip", "linux", "arm64", "v2FlashL-linux-arm64"),
+    "win-x64": ("v2Flux-windows-64-desktop.zip", "windows", "x64", "v2Flux-windows-64"),
+    "win-arm64": ("v2Flux-windows-arm64-desktop.zip", "windows", "arm64", "v2Flux-windows-arm64"),
+    "linux-x64": ("v2Flux-linux-64.zip", "linux", "x64", "v2Flux-linux-64"),
+    "linux-arm64": ("v2Flux-linux-arm64.zip", "linux", "arm64", "v2Flux-linux-arm64"),
 }
 VERSION_RE = re.compile(r"[0-9]+(?:\.[0-9]+){3}")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")

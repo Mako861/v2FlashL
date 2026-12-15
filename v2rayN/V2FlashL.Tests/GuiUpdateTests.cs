@@ -17,7 +17,7 @@ public class GuiUpdateTests
     private const string Tag = "v8.0.5.5";
     private const string Api = $"https://api.github.com/repos/{V2FlashLConstants.UpdateRepository}/releases";
     private const string Page = $"https://github.com/{V2FlashLConstants.UpdateRepository}/releases/tag/{Tag}";
-    private const string DesktopX64 = "v2FlashL-windows-64-desktop.zip";
+    private const string DesktopX64 = "v2Flux-windows-64-desktop.zip";
     private const string ManifestUrl = "https://example.test/manifest-from-api";
     private const string ZipUrl = "https://example.test/zip-from-api";
     private static readonly UpdateService.GuiUpdateTarget Target = new("win-x64", DesktopX64);
@@ -26,11 +26,11 @@ public class GuiUpdateTests
 
     [Test]
     [Arguments("WINDOWS", Architecture.X64, true, "win-x64", DesktopX64)]
-    [Arguments("WINDOWS", Architecture.Arm64, true, "win-arm64", "v2FlashL-windows-arm64-desktop.zip")]
-    [Arguments("WINDOWS", Architecture.X64, false, "win-x64", "v2FlashL-windows-64.zip")]
-    [Arguments("LINUX", Architecture.X64, false, "linux-x64", "v2FlashL-linux-64.zip")]
-    [Arguments("LINUX", Architecture.Arm64, false, "linux-arm64", "v2FlashL-linux-arm64.zip")]
-    [Arguments("OSX", Architecture.Arm64, false, "osx-arm64", "v2FlashL-macos-arm64.zip")]
+    [Arguments("WINDOWS", Architecture.Arm64, true, "win-arm64", "v2Flux-windows-arm64-desktop.zip")]
+    [Arguments("WINDOWS", Architecture.X64, false, "win-x64", "v2Flux-windows-64.zip")]
+    [Arguments("LINUX", Architecture.X64, false, "linux-x64", "v2Flux-linux-64.zip")]
+    [Arguments("LINUX", Architecture.Arm64, false, "linux-arm64", "v2Flux-linux-arm64.zip")]
+    [Arguments("OSX", Architecture.Arm64, false, "osx-arm64", "v2Flux-macos-arm64.zip")]
     public async Task MapsPlatformArchitectureAndDesktopToExpectedAsset(string os, Architecture arch, bool desktop,
         string expectedRid, string expectedName)
     {
@@ -43,8 +43,8 @@ public class GuiUpdateTests
     public async Task MissingMatchingAssetMakesNoDownloadRequest()
     {
         using var fixture = await Fixture.Create();
-        fixture.MapRelease(Asset("v2FlashL-windows-64.zip", "https://example.test/wpf"),
-            Asset("v2FlashL-windows-arm64-desktop.zip", "https://example.test/arm64"), ManifestAsset());
+        fixture.MapRelease(Asset("v2Flux-windows-64.zip", "https://example.test/wpf"),
+            Asset("v2Flux-windows-arm64-desktop.zip", "https://example.test/arm64"), ManifestAsset());
 
         var path = await fixture.Run();
 
@@ -58,7 +58,7 @@ public class GuiUpdateTests
     public async Task VerifiedFilePathAndAmazToolArgumentRetainSpacesCyrillicAndLiteralPercentEscapes()
     {
         using var fixture = await Fixture.Create();
-        fixture.MapRelease(Asset("v2FlashL-windows-64.zip", "https://example.test/wpf"),
+        fixture.MapRelease(Asset("v2Flux-windows-64.zip", "https://example.test/wpf"),
             Asset(DesktopX64, ZipUrl), ManifestAsset());
         fixture.MapManifest(Sha256.ToLowerInvariant(), Zip.Length, Target.Rid);
         fixture.MapZip(Zip);

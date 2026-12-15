@@ -46,12 +46,12 @@
 ### 1. Подготовка путей
 
 ```powershell
-$zip = Join-Path $env:USERPROFILE 'Downloads\v2FlashL-windows-64-desktop.zip'
+$zip = Join-Path $env:USERPROFILE 'Downloads\v2Flux-windows-64-desktop.zip'
 $sums = Join-Path $env:USERPROFILE 'Downloads\SHA256SUMS.txt'
 $install = 'C:\Apps\v2FlashL'
 ```
 
-Для arm64 замените имя ZIP на `v2FlashL-windows-arm64-desktop.zip`. Путь к установке должен указывать на папку, в которой уже лежит `v2rayN.exe`.
+Для arm64 замените имя ZIP на `v2Flux-windows-arm64-desktop.zip`. Путь к установке должен указывать на папку, в которой уже лежит `v2rayN.exe`.
 
 Если вы уже находитесь в PowerShell 7, вместо `pwsh -NoProfile -File .\manual-update.ps1` можно запускать `.\manual-update.ps1` с теми же параметрами. Если команда `pwsh` не найдена, откройте PowerShell 7 из меню «Пуск» или укажите полный путь к `pwsh.exe`.
 
@@ -103,7 +103,7 @@ $base = "https://github.com/Mako861/v2Flux/releases/download/$tag"
 $downloads = Join-Path $env:USERPROFILE 'Downloads'
 
 Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $downloads 'SHA256SUMS.txt')
-Invoke-WebRequest -Uri "$base/v2FlashL-windows-64-desktop.zip" -OutFile (Join-Path $downloads 'v2FlashL-windows-64-desktop.zip')
+Invoke-WebRequest -Uri "$base/v2Flux-windows-64-desktop.zip" -OutFile (Join-Path $downloads 'v2Flux-windows-64-desktop.zip')
 ```
 
 Замените `v8.0.5.6` на нужный тег, а имя ZIP – на свою платформу. Не смешивайте ZIP и `SHA256SUMS.txt` из разных релизов.
@@ -111,7 +111,7 @@ Invoke-WebRequest -Uri "$base/v2FlashL-windows-64-desktop.zip" -OutFile (Join-Pa
 Строка для вашего ZIP выглядит так:
 
 ```text
-<64 hex-символа SHA-256>  v2FlashL-windows-64-desktop.zip
+<64 hex-символа SHA-256>  v2Flux-windows-64-desktop.zip
 ```
 
 Скрипт ищет строку именно по имени файла ZIP, поэтому ZIP можно переименовать, но тогда строку в суммах нужно поправить или использовать `-ExpectedSha256`. Если заданы и `-SumsPath`, и `-ExpectedSha256`, проверяются оба значения, а их расхождение считается ошибкой.
@@ -191,7 +191,7 @@ ZIP распаковывается в новый пустой каталог:
 
 ```text
 %TEMP%\v2flashl-manual-update\
-    v2FlashL-windows-64\
+    v2Flux-windows-64\
         v2rayN.exe
         ...
 ```

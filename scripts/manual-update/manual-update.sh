@@ -5,7 +5,7 @@
 #
 # Usage:
 #   scripts/manual-update/manual-update.sh \
-#       --zip ~/Downloads/v2FlashL-linux-64.zip \
+#       --zip ~/Downloads/v2Flux-linux-64.zip \
 #       --install ~/v2FlashL \
 #       --sums ~/Downloads/SHA256SUMS.txt
 #

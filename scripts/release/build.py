@@ -29,7 +29,7 @@ def package_names(rid):
     win = rid.startswith("win-")
     arch = rid.split("-")[1]
     os_name = "windows" if win else "linux"
-    root = f"v2FlashL-{os_name}-{'64' if arch == 'x64' else arch}"
+    root = f"v2Flux-{os_name}-{'64' if arch == 'x64' else arch}"
     return root, root + ("-desktop.zip" if win else ".zip"), os_name, arch
 
 

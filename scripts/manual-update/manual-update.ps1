@@ -36,7 +36,7 @@
 
 .PARAMETER SumsPath
     Необязательный путь к SHA256SUMS.txt. Для имени ZIP берётся только
-    последний сегмент пути, например v2FlashL-windows-64-desktop.zip.
+    последний сегмент пути, например v2Flux-windows-64-desktop.zip.
 
 .PARAMETER ExpectedSha256
     Необязательный ожидаемый SHA-256 ZIP. Регистр не важен. Если заданы и
@@ -70,13 +70,13 @@
 
 .EXAMPLE
     pwsh -NoProfile -File .\manual-update.ps1 `
-        -ZipPath "$env:USERPROFILE\Downloads\v2FlashL-windows-64-desktop.zip" `
+        -ZipPath "$env:USERPROFILE\Downloads\v2Flux-windows-64-desktop.zip" `
         -InstallPath "C:\Apps\v2FlashL" `
         -SumsPath "$env:USERPROFILE\Downloads\SHA256SUMS.txt"
 
 .EXAMPLE
     pwsh -NoProfile -File .\manual-update.ps1 `
-        -ZipPath "$env:USERPROFILE\Downloads\v2FlashL-windows-64-desktop.zip" `
+        -ZipPath "$env:USERPROFILE\Downloads\v2Flux-windows-64-desktop.zip" `
         -InstallPath "C:\Apps\v2FlashL" `
         -ExpectedSha256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" `
         -WhatIf
