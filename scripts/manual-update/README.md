@@ -48,7 +48,7 @@
 ```powershell
 $zip = Join-Path $env:USERPROFILE 'Downloads\v2Flux-windows-64-desktop.zip'
 $sums = Join-Path $env:USERPROFILE 'Downloads\SHA256SUMS.txt'
-$install = 'C:\Apps\v2FlashL'
+$install = 'C:\Apps\v2Flux'
 ```
 
 Для arm64 замените имя ZIP на `v2Flux-windows-arm64-desktop.zip`. Путь к установке должен указывать на папку, в которой уже лежит `v2rayN.exe`.
@@ -126,8 +126,8 @@ Invoke-WebRequest -Uri "$base/v2Flux-windows-64-desktop.zip" -OutFile (Join-Path
 | `-InstallPath` | да | Существующая папка установки с `v2rayN.exe`. |
 | `-SumsPath` | нет | Путь к `SHA256SUMS.txt`. Сверяется строка для имени ZIP. |
 | `-ExpectedSha256` | нет | Ожидаемый SHA-256 ZIP, регистр не важен. |
-| `-StagePath` | нет | Папка распаковки. По умолчанию `%TEMP%\v2flashl-manual-update`. |
-| `-BackupPath` | нет | Путь backup. По умолчанию рядом с установкой: `v2flashl-backup-<yyyyMMdd-HHmmss>`. |
+| `-StagePath` | нет | Папка распаковки. По умолчанию `%TEMP%\v2flux-manual-update`. |
+| `-BackupPath` | нет | Путь backup. По умолчанию рядом с установкой: `v2flux-backup-<yyyyMMdd-HHmmss>`. |
 | `-KeepBackup` | нет | Явно оставить backup. Backup сохраняется по умолчанию и без этого ключа. |
 | `-ForceClose` | нет | Разрешить закрыть процессы `v2rayN`, относящиеся к этой установке. Без ключа скрипт останавливается. |
 | `-Force` | нет | Пересоздать staging, если он уже существует и был создан этим скриптом. |
@@ -151,8 +151,8 @@ pwsh -NoProfile -File .\manual-update.ps1 `
     -ZipPath $zip `
     -InstallPath $install `
     -SumsPath $sums `
-    -BackupPath 'D:\v2flashl-backups\before-8.0.5.6' `
-    -StagePath 'D:\temp\v2flashl-stage'
+    -BackupPath 'D:\v2flux-backups\before-8.0.5.6' `
+    -StagePath 'D:\temp\v2flux-stage'
 ```
 
 ## Что делает backup
@@ -169,8 +169,8 @@ pwsh -NoProfile -File .\manual-update.ps1 `
 
 ```text
 C:\Apps\
-    v2FlashL\
-    v2flashl-backup-20261213-225033\
+    v2Flux\
+    v2flux-backup-20261213-225033\
         BACKUP-INFO.txt
         guiConfigs\...
         binConfigs\...
@@ -190,7 +190,7 @@ C:\Apps\
 ZIP распаковывается в новый пустой каталог:
 
 ```text
-%TEMP%\v2flashl-manual-update\
+%TEMP%\v2flux-manual-update\
     v2Flux-windows-64\
         v2rayN.exe
         ...
@@ -246,11 +246,11 @@ ZIP распаковывается в новый пустой каталог:
 
 ## Восстановление из backup
 
-Закройте приложение. Затем восстановите данные из backup. Пример для папки backup `C:\Apps\v2flashl-backup-20261213-225033`:
+Закройте приложение. Затем восстановите данные из backup. Пример для папки backup `C:\Apps\v2flux-backup-20261213-225033`:
 
 ```powershell
-$backup = 'C:\Apps\v2flashl-backup-20261213-225033'
-$install = 'C:\Apps\v2FlashL'
+$backup = 'C:\Apps\v2flux-backup-20261213-225033'
+$install = 'C:\Apps\v2Flux'
 
 $backupGui = Join-Path $backup 'guiConfigs'
 $installGui = Join-Path $install 'guiConfigs'

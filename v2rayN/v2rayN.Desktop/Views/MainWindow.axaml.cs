@@ -5,7 +5,7 @@ using DialogHostAvalonia;
 using v2rayN.Desktop.Base;
 using v2rayN.Desktop.Common;
 using v2rayN.Desktop.Manager;
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace v2rayN.Desktop.Views;
 
@@ -39,22 +39,22 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         menuSubscriptionWorkflow.Click += MenuSubscriptionWorkflow_Click;
         menuClose.Click += MenuClose_Click;
         menuFullConfigTemplate.Click += MenuFullConfigTemplate_Click;
-        menuV2FlashLRules.Click += MenuV2FlashLRules_Click;
-        menuV2FlashLGlobalRules.Click += MenuV2FlashLGlobalRules_Click;
-        menuV2FlashLShowMihomo.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
-        menuV2FlashLShowXray.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
-        menuV2RayNGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.UpstreamRepositoryUrl);
-        menuV2FlashLGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FlashLConstants.RepositoryUrl);
-        menuV2FlashLOnboarding.Click += async (_, _) =>
-            await new V2FlashLDocWindow(V2FlashLDocs.SubscriptionTitle, V2FlashLDocs.SubscriptionBody).ShowDialog(this);
-        menuV2FlashLKillSwitchHelp.Click += async (_, _) =>
-            await new V2FlashLDocWindow(V2FlashLDocs.KillSwitchTitle, V2FlashLDocs.KillSwitchBody).ShowDialog(this);
-        menuV2FlashLRulesHelp.Click += async (_, _) =>
-            await new V2FlashLUserRulesWindow().ShowDialog(this);
+        menuV2FluxRules.Click += MenuV2FluxRules_Click;
+        menuV2FluxGlobalRules.Click += MenuV2FluxGlobalRules_Click;
+        menuV2FluxShowMihomo.Click += async (_, _) => await V2FluxConfigDialogs.ShowLoadedMihomoAsync(this);
+        menuV2FluxShowXray.Click += async (_, _) => await V2FluxConfigDialogs.ShowLoadedXrayAsync(this);
+        menuV2RayNGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FluxConstants.UpstreamRepositoryUrl);
+        menuV2FluxGitHub.Click += (_, _) => ProcUtils.ProcessStart(V2FluxConstants.RepositoryUrl);
+        menuV2FluxOnboarding.Click += async (_, _) =>
+            await new V2FluxDocWindow(V2FluxDocs.SubscriptionTitle, V2FluxDocs.SubscriptionBody).ShowDialog(this);
+        menuV2FluxKillSwitchHelp.Click += async (_, _) =>
+            await new V2FluxDocWindow(V2FluxDocs.KillSwitchTitle, V2FluxDocs.KillSwitchBody).ShowDialog(this);
+        menuV2FluxRulesHelp.Click += async (_, _) =>
+            await new V2FluxUserRulesWindow().ShowDialog(this);
         menuAbout.Click += MenuAbout_Click;
-        menuV2FlashLDisarmKillSwitch.Click += MenuV2FlashLDisarmKillSwitch_Click;
-        menuV2FlashLDiagnosticLog.Click += MenuV2FlashLDiagnosticLog_Click;
-        menuV2FlashLVpnDiagnostics.Click += MenuV2FlashLVpnDiagnostics_Click;
+        menuV2FluxDisarmKillSwitch.Click += MenuV2FluxDisarmKillSwitch_Click;
+        menuV2FluxDiagnosticLog.Click += MenuV2FluxDiagnosticLog_Click;
+        menuV2FluxVpnDiagnostics.Click += MenuV2FluxVpnDiagnostics_Click;
 
         conTheme.Content ??= new ThemeSettingView();
 
@@ -623,10 +623,10 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
         var text = string.Join(Environment.NewLine,
             $"{Global.DisplayName} {Utils.GetDisplayVersion()}",
-            $"База: v2RayN {V2FlashLConstants.BaseVersion}",
+            $"База: v2RayN {V2FluxConstants.BaseVersion}",
             $"Версия сборки: {Utils.GetVersionInfoFull()} ({arch})",
-            $"Канал обновлений: {V2FlashLConstants.UpdateRepository}",
-            $"Репозиторий: {V2FlashLConstants.RepositoryUrl}",
+            $"Канал обновлений: {V2FluxConstants.UpdateRepository}",
+            $"Репозиторий: {V2FluxConstants.RepositoryUrl}",
             "Лицензия: GPL-3.0");
         await UI.ShowInfo(text);
     }
@@ -658,48 +658,48 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
 
     #endregion UI
 
-    private async void MenuV2FlashLRules_Click(object? sender, RoutedEventArgs e)
+    private async void MenuV2FluxRules_Click(object? sender, RoutedEventArgs e)
     {
-        var window = new V2FlashLUserRulesWindow();
+        var window = new V2FluxUserRulesWindow();
         await window.ShowDialog(this);
     }
 
     private async void MenuFullConfigTemplate_Click(object? sender, RoutedEventArgs e)
     {
-        var choiceWindow = new V2FlashLConfigEditorChoiceWindow();
-        var choice = await choiceWindow.ShowDialog<V2FlashLConfigEditorChoice>(this);
+        var choiceWindow = new V2FluxConfigEditorChoiceWindow();
+        var choice = await choiceWindow.ShowDialog<V2FluxConfigEditorChoice>(this);
         switch (choice)
         {
-            case V2FlashLConfigEditorChoice.Standard:
+            case V2FluxConfigEditorChoice.Standard:
                 await ViewModel.FullConfigTemplateAsync();
                 break;
-            case V2FlashLConfigEditorChoice.UserRules:
-                await new V2FlashLUserRulesWindow().ShowDialog(this);
+            case V2FluxConfigEditorChoice.UserRules:
+                await new V2FluxUserRulesWindow().ShowDialog(this);
                 break;
-            case V2FlashLConfigEditorChoice.GlobalRules:
-                await new V2FlashLUserRulesWindow(globalRules: true).ShowDialog(this);
+            case V2FluxConfigEditorChoice.GlobalRules:
+                await new V2FluxUserRulesWindow(globalRules: true).ShowDialog(this);
                 break;
-            case V2FlashLConfigEditorChoice.ViewLoadedMihomo:
-                await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
+            case V2FluxConfigEditorChoice.ViewLoadedMihomo:
+                await V2FluxConfigDialogs.ShowLoadedMihomoAsync(this);
                 break;
-            case V2FlashLConfigEditorChoice.ViewLoadedXray:
-                await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
+            case V2FluxConfigEditorChoice.ViewLoadedXray:
+                await V2FluxConfigDialogs.ShowLoadedXrayAsync(this);
                 break;
         }
     }
 
-    private async void MenuV2FlashLGlobalRules_Click(object? sender, RoutedEventArgs e)
+    private async void MenuV2FluxGlobalRules_Click(object? sender, RoutedEventArgs e)
     {
-        var window = new V2FlashLUserRulesWindow(globalRules: true);
+        var window = new V2FluxUserRulesWindow(globalRules: true);
         await window.ShowDialog(this);
     }
 
-    private async void MenuV2FlashLDisarmKillSwitch_Click(object? sender, RoutedEventArgs e)
+    private async void MenuV2FluxDisarmKillSwitch_Click(object? sender, RoutedEventArgs e)
     {
-        menuV2FlashLDisarmKillSwitch.IsEnabled = false;
+        menuV2FluxDisarmKillSwitch.IsEnabled = false;
         try
         {
-            var result = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            var result = await V2FluxHost.Current.DisarmHardKillSwitchAsync();
             NoticeManager.Instance.Enqueue(result.Success
                 ? "Kill Switch снят или не был активен."
                 : $"Не удалось снять Kill Switch: {result.Msg}");
@@ -712,16 +712,16 @@ public partial class MainWindow : WindowBase<MainWindowViewModel>
         {
             StatusBarViewModel.Instance.RefreshKillSwitchStatus();
             StatusBarViewModel.Instance.RefreshHealth();
-            menuV2FlashLDisarmKillSwitch.IsEnabled = true;
+            menuV2FluxDisarmKillSwitch.IsEnabled = true;
         }
     }
 
-    private void MenuV2FlashLDiagnosticLog_Click(object? sender, RoutedEventArgs e)
+    private void MenuV2FluxDiagnosticLog_Click(object? sender, RoutedEventArgs e)
     {
         _ = StatusBarViewModel.Instance.ExportDiagnosticLogCmd.Execute().Subscribe(_ => { });
     }
 
-    private async void MenuV2FlashLVpnDiagnostics_Click(object? sender, RoutedEventArgs e)
+    private async void MenuV2FluxVpnDiagnostics_Click(object? sender, RoutedEventArgs e)
     {
         try
         {

@@ -67,7 +67,7 @@
                         <TextBlock Classes="step" Text="1. Выключите Kill Switch в нижней строке статус-бара или в трее — блокировка снимается." />
                         <TextBlock Classes="step" Text="2. Если не помогло: меню v2Flux → «Снять Kill Switch сейчас» в главном окне." />
                         <TextBlock Classes="step" Text="3. Перезапустите v2Flux: при выходе и успешном старте блокировка снимается автоматически." />
-                        <TextBlock Classes="step" Text="4. Аварийно: Linux – sudo nft delete table inet v2flashl; Windows – закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
+                        <TextBlock Classes="step" Text="4. Аварийно: Linux – sudo nft delete table inet v2flux; Windows – закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
                         <TextBlock Classes="note" Text="Если сеть не вернулась, проверьте сторонний фаервол/антивирус и перезагрузите устройство." />
                     </StackPanel>
                     <StackPanel x:Name="docPage" Spacing="2" IsVisible="False" />

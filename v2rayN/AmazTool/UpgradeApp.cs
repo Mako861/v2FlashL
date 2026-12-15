@@ -32,8 +32,8 @@ internal class UpgradeApp
 
         Console.WriteLine(Resx.Resource.StartUnzipping);
 
-        var staging = Path.Combine(Path.GetTempPath(), $"v2flashl-update-{Guid.NewGuid():N}");
-        var backup = Path.Combine(Path.GetTempPath(), $"v2flashl-backup-{Guid.NewGuid():N}");
+        var staging = Path.Combine(Path.GetTempPath(), $"v2flux-update-{Guid.NewGuid():N}");
+        var backup = Path.Combine(Path.GetTempPath(), $"v2flux-backup-{Guid.NewGuid():N}");
         try
         {
             var staged = StageArchive(fileName, staging);

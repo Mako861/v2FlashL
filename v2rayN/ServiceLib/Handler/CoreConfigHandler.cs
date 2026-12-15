@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Handler;
 
@@ -17,9 +17,9 @@ public static class CoreConfigHandler
 
         if (node.ConfigType == EConfigType.Custom)
         {
-            if (V2FlashLHost.Current.IsV2FlashL(node))
+            if (V2FluxHost.Current.IsV2Flux(node))
             {
-                result = V2FlashLHost.Current.GenerateAdaptedXrayConfig(node, fileName ?? string.Empty);
+                result = V2FluxHost.Current.GenerateAdaptedXrayConfig(node, fileName ?? string.Empty);
             }
             else
             {
@@ -36,7 +36,7 @@ public static class CoreConfigHandler
         }
         else if (context.RunCoreType == ECoreType.mihomo)
         {
-            result = V2FlashLHost.Current.GenerateMihomoConfig(context, fileName ?? string.Empty);
+            result = V2FluxHost.Current.GenerateMihomoConfig(context, fileName ?? string.Empty);
         }
         else
         {

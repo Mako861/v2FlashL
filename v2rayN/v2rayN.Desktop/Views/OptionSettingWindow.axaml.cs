@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 using v2rayN.Desktop.Base;
 using v2rayN.Desktop.Common;
 
@@ -13,13 +13,13 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
     {
         InitializeComponent();
 
-        // v2FlashL runs only through the Mihomo TUN bridge: Xray inbound
+        // v2Flux runs only through the Mihomo TUN bridge: Xray inbound
         // sniffing.routeOnly (stock v2RayN) has no effect, so hide the control.
-        if (V2FlashLHost.Current.IsTunOnlyMode)
+        if (V2FluxHost.Current.IsTunOnlyMode)
         {
             tbRouteOnly.IsVisible = false;
             togrouteOnly.IsVisible = false;
-            // v2FlashL fixes the DNS-safe TUN envelope (auto-route, strict-route,
+            // v2Flux fixes the DNS-safe TUN envelope (auto-route, strict-route,
             // dns-mode hijack, no route exclusions); these upstream controls
             // would either do nothing or open a DNS leak path.
             tbTunAutoRoute.IsVisible = false;
@@ -40,25 +40,17 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
         clbdestOverride.SelectionChanged += ClbdestOverride_SelectionChanged;
         btnBrowseCustomSystemProxyPacPath.Click += BtnBrowseCustomSystemProxyPacPath_Click;
         btnBrowseCustomSystemProxyScriptPath.Click += BtnBrowseCustomSystemProxyScriptPath_Click;
-        btnOpenV2FlashLArchive.Click += BtnOpenV2FlashLArchive_Click;
+        btnOpenV2FluxArchive.Click += BtnOpenV2FluxArchive_Click;
         btnVpnDiagnostics.Click += BtnVpnDiagnostics_Click;
-        btnOpenV2FlashLUserRules.Click += async (_, _) =>
+        btnOpenV2FluxUserRules.Click += async (_, _) =>
         {
-            await new V2FlashLUserRulesWindow().ShowDialog(this);
+            await new V2FluxUserRulesWindow().ShowDialog(this);
             StatusBarViewModel.Instance.RefreshKillSwitchStatus();
         };
-        btnShowLoadedMihomo.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedMihomoAsync(this);
-        btnShowLoadedXray.Click += async (_, _) => await V2FlashLConfigDialogs.ShowLoadedXrayAsync(this);
-        if (V2FlashLHost.Current.GetLoadedMihomoConfig() is null)
-        {
-            btnShowLoadedMihomo.IsEnabled = false;
-            ToolTip.SetTip(btnShowLoadedMihomo, "Доступно при запущенном managed-профиле (TUN/VPN).");
-        }
-        if (V2FlashLHost.Current.GetLoadedXrayConfig() is null)
-        {
-            btnShowLoadedXray.IsEnabled = false;
-            ToolTip.SetTip(btnShowLoadedXray, "Доступно при запущенном managed-профиле (TUN/VPN).");
-        }
+        btnShowLoadedMihomo.Click += async (_, _) => await V2FluxConfigDialogs.ShowLoadedMihomoAsync(this);
+        btnShowLoadedXray.Click += async (_, _) => await V2FluxConfigDialogs.ShowLoadedXrayAsync(this);
+        UpdateLoadedButtons();
+        Activated += (_, _) => UpdateLoadedButtons();
 
         clbdestOverride.ItemsSource = Global.destOverrideProtocols;
         _config.Inbound.First().DestOverride?.ForEach(it =>
@@ -272,16 +264,26 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
         txtCustomSystemProxyScriptPath.Text = fileName;
     }
 
+    private void UpdateLoadedButtons()
+    {
+        var mihomo = V2FluxHost.Current.GetLoadedMihomoConfig() is not null;
+        var xray = V2FluxHost.Current.GetLoadedXrayConfig() is not null;
+        btnShowLoadedMihomo.IsEnabled = mihomo;
+        btnShowLoadedXray.IsEnabled = xray;
+        if (!mihomo) ToolTip.SetTip(btnShowLoadedMihomo, "Доступно при запущенном managed-профиле (TUN/VPN).");
+        if (!xray) ToolTip.SetTip(btnShowLoadedXray, "Доступно при запущенном managed-профиле (TUN/VPN).");
+    }
+
     private void Window_Loaded(object? sender, RoutedEventArgs e)
     {
         btnCancel.Focus();
     }
 
-    private void BtnOpenV2FlashLArchive_Click(object? sender, RoutedEventArgs e)
+    private void BtnOpenV2FluxArchive_Click(object? sender, RoutedEventArgs e)
     {
         try
         {
-            var path = Path.Combine(Utils.GetBinConfigPath(), "v2flashl-archive");
+            var path = Path.Combine(Utils.GetBinConfigPath(), "v2flux-archive");
             Directory.CreateDirectory(path);
             if (Utils.IsWindows())
             {
@@ -298,7 +300,7 @@ public partial class OptionSettingWindow : WindowBase<OptionSettingViewModel>
         }
         catch (Exception ex)
         {
-            Logging.SaveLog($"OpenV2FlashLArchive: {ex.GetType().Name}");
+            Logging.SaveLog($"OpenV2FluxArchive: {ex.GetType().Name}");
         }
     }
 

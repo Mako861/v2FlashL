@@ -9,7 +9,7 @@ public sealed class ClashApiManager
     public static ClashApiManager Instance => instance.Value;
 
     private static string ApiUrl
-        => $"{Global.HttpProtocol}{Global.Loopback}:{V2FlashLHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2}";
+        => $"{Global.HttpProtocol}{Global.Loopback}:{V2FluxHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2}";
 
     private static string? _controllerSecret;
 
@@ -191,7 +191,10 @@ public sealed class ClashApiManager
                 UseProxy = false,
                 ConnectTimeout = TimeSpan.FromSeconds(5),
             };
-            using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            // Mihomo can take longer than 10 s on Windows to parse/apply a new
+            // full config while TUN is active; a shorter bound caused false
+            // "reload failed" rollbacks during profile hot-switches.
+            using var httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
             if (!string.IsNullOrWhiteSpace(controllerSecret))
             {
                 httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", controllerSecret.Trim());

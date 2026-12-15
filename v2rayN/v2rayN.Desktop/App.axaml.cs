@@ -1,5 +1,5 @@
-using ServiceLib.V2FlashL;
-using V2FlashL.Integration;
+using ServiceLib.V2Flux;
+using V2Flux.Integration;
 using v2rayN.Desktop.Common;
 using v2rayN.Desktop.ViewModels;
 using v2rayN.Desktop.Views;
@@ -27,16 +27,16 @@ public partial class App : Application
             if (!Design.IsDesignMode)
             {
                 AppManager.Instance.InitComponents();
-                V2FlashLTheme.Apply(ConfigTextHandler.Config.UiItem.CurrentTheme);
-                V2FlashLHost.Current = new V2FlashLHostImpl();
-                _ = V2FlashLHost.Current.RecoverEgressGuardAsync();
-                V2FlashLHostImpl.DialogHandler = async urls =>
+                V2FluxTheme.Apply(ConfigTextHandler.Config.UiItem.CurrentTheme);
+                V2FluxHost.Current = new V2FluxHostImpl();
+                _ = V2FluxHost.Current.RecoverEgressGuardAsync();
+                V2FluxHostImpl.DialogHandler = async urls =>
                 {
                     var viewModel = new SubscriptionModeViewModel(urls);
                     var ok = await AppManager.Instance.WindowDialog.ShowDialogAsync(viewModel);
                     return ok == true ? viewModel.SelectedMode : null;
                 };
-                V2FlashLHostImpl.ErrorDialogHandler = async message =>
+                V2FluxHostImpl.ErrorDialogHandler = async message =>
                 {
                     // Critical failures may originate from a background load;
                     // show the modal dialog on the UI thread and await its close.
@@ -59,8 +59,8 @@ public partial class App : Application
             }
 
             if (!Design.IsDesignMode && (ConfigTextHandler.Config.UiItem.CurrentLanguage.IsNullOrEmpty()
-                || ConfigTextHandler.Config.V2FlashLItem?.HardKillSwitchIntroShown != true
-                || ConfigTextHandler.Config.V2FlashLItem?.OnboardingShown != true))
+                || ConfigTextHandler.Config.V2FluxItem?.HardKillSwitchIntroShown != true
+                || ConfigTextHandler.Config.V2FluxItem?.OnboardingShown != true))
             {
                 var setup = new FirstRunLanguageWindow();
                 desktop.MainWindow = setup;
@@ -249,10 +249,10 @@ public partial class App : Application
 
     private async void MenuExit_Click(object? sender, EventArgs e)
     {
-        if (V2FlashLHost.Current.IsHardKillSwitchArmed)
+        if (V2FluxHost.Current.IsHardKillSwitchArmed)
         {
             NoticeManager.Instance.SendMessageEx("Kill Switch снимается. После закрытия v2Flux трафик пойдёт через сеть пользователя.");
-            await V2FlashLHost.Current.OnAppClosingAsync();
+            await V2FluxHost.Current.OnAppClosingAsync();
         }
         await AppManager.Instance.AppExitAsync(false);
         AppManager.Instance.Shutdown(true);

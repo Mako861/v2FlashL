@@ -12,6 +12,6 @@ public partial class CheckUpdateModel : ReactiveObject
     public bool IsGeoFile { get; set; }
     public string CoreTypeForStorage => IsGeoFile ? "GeoFiles" : (CoreType?.ToString() ?? "");
     public string CoreTypeDisplay => CoreType == ECoreType.v2rayN && !IsGeoFile
-        ? V2FlashLConstants.ProductName
+        ? V2FluxConstants.ProductName
         : CoreTypeForStorage;
 }

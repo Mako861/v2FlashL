@@ -8,8 +8,8 @@ on:
       - 'v2rayN/ServiceLib/**'
       - 'v2rayN/ServiceLib.UdpTest/**'
       - 'v2rayN/ServiceLib.Tests/**'
-      - 'v2rayN/V2FlashL/**'
-      - 'v2rayN/V2FlashL.Tests/**'
+      - 'v2rayN/V2Flux/**'
+      - 'v2rayN/V2Flux.Tests/**'
       - 'v2rayN/v2rayN.Desktop/**'
       - 'scripts/release/**'
       - '.github/workflows/build-all.yml'
@@ -24,8 +24,8 @@ on:
       - 'v2rayN/ServiceLib/**'
       - 'v2rayN/ServiceLib.UdpTest/**'
       - 'v2rayN/ServiceLib.Tests/**'
-      - 'v2rayN/V2FlashL/**'
-      - 'v2rayN/V2FlashL.Tests/**'
+      - 'v2rayN/V2Flux/**'
+      - 'v2rayN/V2Flux.Tests/**'
       - 'v2rayN/v2rayN.Desktop/**'
       - 'scripts/release/**'
       - '.github/workflows/build-all.yml'
@@ -57,7 +57,7 @@ jobs:
     - name: Test .NET code
       run: |
         dotnet test --project ./v2rayN/ServiceLib.Tests -c Release --results-directory ./TestResults -- --report-trx
-        dotnet test --project ./v2rayN/V2FlashL.Tests -c Release --results-directory ./TestResults -- --report-trx
+        dotnet test --project ./v2rayN/V2Flux.Tests -c Release --results-directory ./TestResults -- --report-trx
 
     - name: Comment PR with results
       if: always()

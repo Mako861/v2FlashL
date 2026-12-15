@@ -43,5 +43,5 @@ global using ServiceLib.Services;
 global using ServiceLib.Services.CoreConfig;
 global using ServiceLib.Services.GitHub;
 global using ServiceLib.Services.Statistics;
-global using ServiceLib.V2FlashL;
+global using ServiceLib.V2Flux;
 global using SQLite;

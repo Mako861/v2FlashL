@@ -1,4 +1,4 @@
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("V2FlashL.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("V2Flux.Tests")]
 
 namespace ServiceLib.Manager;
 
@@ -31,7 +31,11 @@ public class CoreManager
     private const int TunWatchdogIntervalMs = 2000;
     private const int TunWatchdogMissLimit = 5;
     private Func<bool, string, Task>? _updateFunc;
+    private volatile bool _lastLoadHotSwitchFailed;
     private const string _tag = "CoreHandler";
+
+    /// <summary>True when the last LoadCore attempt failed in the hot-switch path.</summary>
+    public bool LastLoadHotSwitchFailed => _lastLoadHotSwitchFailed;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _validatedConfigs = new();
 
     public async Task Init(Config config, Func<bool, string, Task> updateFunc)
@@ -80,7 +84,7 @@ public class CoreManager
 
     /// <summary>True only when a managed pair is running and its TUN adapter is actually up.</summary>
     public bool IsTunInterfacePresent
-        => _runningPairUsesTun && ServiceLib.Common.TunInterfaceProbe.IsUp(ServiceLib.V2FlashL.V2FlashLConstants.TunDeviceName);
+        => _runningPairUsesTun && ServiceLib.Common.TunInterfaceProbe.IsUp(ServiceLib.V2Flux.V2FluxConstants.TunDeviceName);
 
     /// <summary>Invalidates queued and in-flight loads without stopping the current pair.</summary>
     public void CancelPendingLoad()
@@ -107,8 +111,12 @@ public class CoreManager
 
     /// <param name="mainContext">Resolved main context (with pre-socks ports already merged if applicable).</param>
     /// <param name="preContext">Optional pre-socks context passed to <see cref="CoreStartPreService"/>.</param>
-    public async Task<bool> LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext)
+    /// <param name="allowHotSwitch">False forces a full reload (used as a fallback after a failed hot-switch).</param>
+    /// <param name="showHotSwitchError">False suppresses the modal error when the caller will retry with a full reload.</param>
+    public async Task<bool> LoadCore(CoreConfigContext? mainContext, CoreConfigContext? preContext,
+        bool allowHotSwitch = true, bool showHotSwitchError = true)
     {
+        _lastLoadHotSwitchFailed = false;
         CancellationTokenSource load;
         long generation;
         Task turn;
@@ -126,7 +134,7 @@ public class CoreManager
         _managedTunObserved = false;
         Interlocked.Exchange(ref _tunWatchdogMisses, 0);
         var token = load.Token;
-        var managed = mainContext?.Node.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+        var managed = mainContext?.Node.PreSocksPort == V2FluxConstants.PreSocksSentinel;
         var usesTun = mainContext?.IsTunEnabled == true || preContext?.IsTunEnabled == true;
         var startupWatch = System.Diagnostics.Stopwatch.StartNew();
         var stoppedOldPair = false;
@@ -148,7 +156,7 @@ public class CoreManager
             var node = mainContext.Node;
             var mainCoreType = mainContext.RunCoreType;
             var preCoreType = preContext?.RunCoreType;
-            if (managed && (!V2FlashLHost.Current.IsEnabled || !V2FlashLHost.Current.CanStartTun ||
+            if (managed && (!V2FluxHost.Current.IsEnabled || !V2FluxHost.Current.CanStartTun ||
                             preContext is not { IsTunEnabled: true, RunCoreType: ECoreType.mihomo }))
             {
                 await UpdateFunc(true, "A managed v2Flux profile requires the v2Flux TUN host and a Mihomo pre-core.");
@@ -196,6 +204,24 @@ public class CoreManager
             }
             Logging.SaveLog($"{_tag}: startup generate {generatedMs} ms, validate {startupWatch.ElapsedMilliseconds - generatedMs} ms");
 
+            // A queued/duplicate Reload for the same profile, routing, mode, TUN
+            // and user rules must not restart Xray or hot-switch Mihomo. Compare
+            // the semantic hash captured at generation time with the running plan.
+            var canHotSwitch = allowHotSwitch && managed && usesTun
+                && preContext is { IsTunEnabled: true, RunCoreType: ECoreType.mihomo }
+                && IsManagedCoreRunning && _runningPairUsesTun
+                && _processService is { HasExited: false }
+                && _processPreService is { HasExited: false }
+                && V2FluxHost.Current.IsRunningTunCompatible(preContext);
+            if (canHotSwitch && preContext is not null && V2FluxHost.Current.IsCandidateRedundant(preContext.Node))
+            {
+                Logging.SaveLog($"{_tag}: reload skipped: running pair already matches the requested configuration");
+                V2FluxHost.Current.DiscardCandidate(preContext.Node);
+                DeleteTemporaryConfig(candidateMain, "candidate");
+                DeleteTemporaryConfig(candidatePre, "candidate");
+                return true;
+            }
+
             // Snapshot every file we will replace. A backup failure must not
             // disarm protection or stop the old working pair either.
             mainRollback = new ConfigRollback(mainFile);
@@ -211,28 +237,23 @@ public class CoreManager
             // adapter) alive, restart only Xray and hot-reload Mihomo with the
             // prepared config once the new bridge is ready. Full reload is used
             // when TUN settings changed or the pair is not a managed TUN pair.
-            var hotSwitch = managed && usesTun
-                && preContext is { IsTunEnabled: true, RunCoreType: ECoreType.mihomo }
-                && IsManagedCoreRunning && _runningPairUsesTun
-                && _processService is { HasExited: false }
-                && _processPreService is { HasExited: false }
-                && V2FlashLHost.Current.IsRunningTunCompatible(preContext);
+            var hotSwitch = canHotSwitch;
             if (hotSwitch && preContext is not null && !IsPortFree(preContext.Node.Port))
             {
                 var busyMessage = $"Порт локального SOCKS-моста {preContext.Node.Port} занят другим процессом. Прежний профиль оставлен работать; освободите порт и повторите.";
                 Logging.SaveLog($"{_tag}: hot-switch aborted: bridge port {preContext.Node.Port} is busy");
                 await UpdateFunc(true, busyMessage);
-                try { await V2FlashLHost.Current.ShowErrorAsync(busyMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
+                try { await V2FluxHost.Current.ShowErrorAsync(busyMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
                 return false;
             }
             if (hotSwitch)
             {
                 stoppedOldPair = true;
-                var oldBridgePort = V2FlashLHost.Current.RunningBridgePort ?? 0;
+                var oldBridgePort = V2FluxHost.Current.RunningBridgePort ?? 0;
                 // Prefer the exact config currently loaded in Mihomo: after a rules
                 // hot-reload the on-disk configPre.json is stale, and rollback must
                 // restore the hot-reloaded rules, not the older file.
-                string? oldPreYaml = V2FlashLHost.Current.GetRunningMihomoYaml();
+                string? oldPreYaml = V2FluxHost.Current.GetRunningMihomoYaml();
                 if (string.IsNullOrWhiteSpace(oldPreYaml))
                 {
                     try
@@ -267,20 +288,24 @@ public class CoreManager
                 else
                 {
                     Logging.SaveLog($"{_tag}: hot-switch failed: {applyError}; restoring previous pair");
+                    _lastLoadHotSwitchFailed = true;
                     var restored = await RestorePreviousPairAsync(mainContext, preContext, mainRollback, preRollback,
                         oldBridgePort, oldPreYaml, preReloaded, generation, token);
                     var message = restored
                         ? $"Не удалось применить новый профиль: {applyError}. Возвращён прежний рабочий профиль."
                         : $"Не удалось применить новый профиль: {applyError}. Прежний профиль восстановить не удалось; VPN остановлен.";
                     Logging.SaveLog($"{_tag}: {(restored ? "previous pair restored" : "previous pair restore failed")}");
-                    await UpdateFunc(true, message);
-                    try
+                    if (showHotSwitchError)
                     {
-                        await V2FlashLHost.Current.ShowErrorAsync(message);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logging.SaveLog(_tag, ex);
+                        await UpdateFunc(true, message);
+                        try
+                        {
+                            await V2FluxHost.Current.ShowErrorAsync(message);
+                        }
+                        catch (Exception ex)
+                        {
+                            Logging.SaveLog(_tag, ex);
+                        }
                     }
                     if (restored)
                     {
@@ -302,13 +327,13 @@ public class CoreManager
                 Logging.SaveLog($"{_tag}: full reload (managed={managed}, usesTun={usesTun}, transitionTun={transitionTun})");
                 if (transitionTun)
                 {
-                    var transitionGuard = await V2FlashLHost.Current.ArmTransitionGuardAsync();
+                    var transitionGuard = await V2FluxHost.Current.ArmTransitionGuardAsync();
                     if (!transitionGuard.Success)
                     {
                         var guardMessage = $"Не удалось взвести Hard Kill Switch на время переключения TUN: {transitionGuard.Msg ?? "неизвестная ошибка"}. Прежний профиль оставлен работать, переключение отменено.";
                         Logging.SaveLog($"{_tag}: transition aborted: {transitionGuard.Msg}");
                         await UpdateFunc(true, guardMessage);
-                        try { await V2FlashLHost.Current.ShowErrorAsync(guardMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
+                        try { await V2FluxHost.Current.ShowErrorAsync(guardMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
                         return false;
                     }
                 }
@@ -323,7 +348,7 @@ public class CoreManager
                 {
                     var busyMessage = "Порты для запуска ядер заняты другим процессом. VPN не запущен; освободите порты (или завершите остаточный процесс) и повторите.";
                     await UpdateFunc(true, busyMessage);
-                    try { await V2FlashLHost.Current.ShowErrorAsync(busyMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
+                    try { await V2FluxHost.Current.ShowErrorAsync(busyMessage); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
                     return false;
                 }
                 CheckLoad();
@@ -390,7 +415,7 @@ public class CoreManager
                 {
                     var preExited = _processPreService is { HasExited: true };
                     var mainExited = _processService is { HasExited: true };
-                    Logging.SaveLog($"{_tag}: managed TUN not confirmed (preExited={preExited}, mainExited={mainExited}, elapsed={tunWatch.ElapsedMilliseconds} ms); {TunInterfaceProbe.GetDiagnostics(V2FlashLConstants.TunDeviceName)}");
+                    Logging.SaveLog($"{_tag}: managed TUN not confirmed (preExited={preExited}, mainExited={mainExited}, elapsed={tunWatch.ElapsedMilliseconds} ms); {TunInterfaceProbe.GetDiagnostics(V2FluxConstants.TunDeviceName)}");
                     var exitedCore = preExited ? _processPreService : mainExited ? _processService : null;
                     if (exitedCore is not null)
                     {
@@ -404,7 +429,7 @@ public class CoreManager
                     await UpdateFunc(true, tunMessage);
                     try
                     {
-                        await V2FlashLHost.Current.ShowErrorAsync(tunMessage);
+                        await V2FluxHost.Current.ShowErrorAsync(tunMessage);
                     }
                     catch (Exception ex)
                     {
@@ -416,7 +441,7 @@ public class CoreManager
                 Logging.SaveLog($"{_tag}: managed TUN adapter ready at {startupWatch.ElapsedMilliseconds} ms (probe {tunWatch.ElapsedMilliseconds} ms)");
             }
 
-            await V2FlashLHost.Current.OnCoreStartedAsync(managed ? preContext : null);
+            await V2FluxHost.Current.OnCoreStartedAsync(managed ? preContext : null);
             await UpdateFunc(true, node.GetSummary());
             Logging.SaveLog($"{_tag}: startup total {startupWatch.ElapsedMilliseconds} ms");
             lock (_requestGate)
@@ -458,10 +483,10 @@ public class CoreManager
                         // TUN OFF is an explicit direct-access action: a guard
                         // armed for a transition must not keep the network
                         // blocked after the user turned VPN off.
-                        try { await V2FlashLHost.Current.DisarmHardKillSwitchAsync(); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
+                        try { await V2FluxHost.Current.DisarmHardKillSwitchAsync(); } catch (Exception ex) { Logging.SaveLog(_tag, ex); }
                     }
                     else if (!token.IsCancellationRequested)
-                        await V2FlashLHost.Current.OnCoreFailedAsync("start-failed");
+                        await V2FluxHost.Current.OnCoreFailedAsync("start-failed");
                 }
                 else
                 {
@@ -538,7 +563,7 @@ public class CoreManager
         while (watch.Elapsed < TunReadyTimeout)
         {
             token.ThrowIfCancellationRequested();
-            if (TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName, fresh: true))
+            if (TunInterfaceProbe.IsUp(V2FluxConstants.TunDeviceName, fresh: true))
             {
                 return true;
             }
@@ -552,7 +577,7 @@ public class CoreManager
             }
             await Task.Delay(TunReadyPollMs, token);
         }
-        return TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName, fresh: true);
+        return TunInterfaceProbe.IsUp(V2FluxConstants.TunDeviceName, fresh: true);
     }
 
     private void StartTunWatchdog(long generation)
@@ -591,7 +616,7 @@ public class CoreManager
             {
                 return;
             }
-            var tunUp = TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName, fresh: true);
+            var tunUp = TunInterfaceProbe.IsUp(V2FluxConstants.TunDeviceName, fresh: true);
             if (tunUp)
             {
                 Interlocked.Exchange(ref _tunWatchdogMisses, 0);
@@ -639,7 +664,7 @@ public class CoreManager
             {
                 return;
             }
-            if (TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName, fresh: true))
+            if (TunInterfaceProbe.IsUp(V2FluxConstants.TunDeviceName, fresh: true))
             {
                 Logging.SaveLog($"{_tag}: managed TUN adapter probe miss was transient; loss cancelled");
                 Interlocked.Exchange(ref _tunWatchdogMisses, 0);
@@ -648,7 +673,7 @@ public class CoreManager
             StopTunWatchdog();
             var uptime = DateTime.UtcNow - _startedAtUtc;
             Logging.SaveLog($"{_tag}: managed TUN adapter disappeared after {uptime.TotalSeconds:F1}s while the cores were alive (confirmed); stopping the pair and arming the guard (if enabled)");
-            var hardGuardEnabled = _config?.V2FlashLItem is { KillSwitchEnabled: true, KillSwitchHard: true };
+            var hardGuardEnabled = _config?.V2FluxItem is { KillSwitchEnabled: true, KillSwitchHard: true };
             // Do not promise egress blocking before the arm attempt succeeds: the
             // host reports the actual guard state separately.
             await UpdateFunc(true, hardGuardEnabled
@@ -656,7 +681,7 @@ public class CoreManager
                 : "TUN-интерфейс пропал при живых ядрах. Подключение остановлено; прямой выход в сеть не блокируется. Проверьте подключение и запустите профиль снова.");
             // "tun-lost" is an arm-worthy failure for the hard guard (when the
             // user enabled it); it is not a transient warning anymore.
-            await V2FlashLHost.Current.OnCoreFailedAsync("tun-lost");
+            await V2FluxHost.Current.OnCoreFailedAsync("tun-lost");
             await StopPairAsync();
         }
         catch (Exception ex)
@@ -992,9 +1017,9 @@ public class CoreManager
 
         var ports = new[]
             {
-                V2FlashLHost.Current.RunningBridgePort,
-                V2FlashLHost.Current.RunningProtectPort,
-                V2FlashLHost.Current.ClashControllerPort,
+                V2FluxHost.Current.RunningBridgePort,
+                V2FluxHost.Current.RunningProtectPort,
+                V2FluxHost.Current.ClashControllerPort,
             }
             .Where(p => p is > 0)
             .Select(p => p!.Value)
@@ -1015,7 +1040,7 @@ public class CoreManager
         IsManagedCoreRunning = false;
         _runningPairUsesTun = false;
         AppManager.Instance.RunningCoreType = default;
-        await V2FlashLHost.Current.OnCoreStoppedAsync();
+        await V2FluxHost.Current.OnCoreStoppedAsync();
     }
 
     private static async Task<bool> StopProcessAsync(ProcessService? process)
@@ -1062,13 +1087,13 @@ public class CoreManager
             var unstable = stableFor < TimeSpan.FromSeconds(5);
             var exitCode = process.ExitCode;
             var recentOutput = process.GetRecentOutput();
-            // The OS egress guard is a v2FlashL feature: it must not block the
+            // The OS egress guard is a v2Flux feature: it must not block the
             // machine because an ordinary (non-managed) profile crashed.
             var managedTunPair = IsManagedCoreRunning && _runningPairUsesTun;
             // Arm (for stable crashes only) before awaiting any UI notification.
             // TUN OFF updates the setting before it can enqueue CoreStop.
             if (!IsCurrentExit() || TunIsBeingDisabled()) return;
-            await V2FlashLHost.Current.OnCoreFailedAsync(unstable
+            await V2FluxHost.Current.OnCoreFailedAsync(unstable
                 ? "unstable-start"
                 : managedTunPair ? "unexpected-core-exit" : "unexpected-core-exit-non-managed");
             if (!IsCurrentExit() || TunIsBeingDisabled()) return;
@@ -1082,7 +1107,7 @@ public class CoreManager
                 Logging.SaveLog($"{_tag}: unexpected {role} exit after {stableFor.TotalSeconds:F0}s (pid={process.Id}, exitCode={exitCode?.ToString() ?? "unknown"}); stopping both cores (fail-closed); recent output:\n{recentOutput}");
                 // Neutral user text: soft mode does not block direct egress; the
                 // hard guard reports its own state after the arm attempt.
-                await UpdateFunc(true, managedTunPair && _config?.V2FlashLItem is { KillSwitchEnabled: true, KillSwitchHard: true }
+                await UpdateFunc(true, managedTunPair && _config?.V2FluxItem is { KillSwitchEnabled: true, KillSwitchHard: true }
                     ? "Ядро v2Flux остановилось неожиданно. Подключение остановлено; проверьте статус Hard Kill Switch."
                     : "Ядро v2Flux остановилось неожиданно. Подключение остановлено; прямой выход в сеть не блокируется, проверьте подключение и запустите профиль снова.");
             }
@@ -1268,7 +1293,7 @@ public class CoreManager
         if (preContext?.Node.Port is int bridge and > 0) ports.Add(bridge);
         if (managed)
         {
-            ports.Add(V2FlashLHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2);
+            ports.Add(V2FluxHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2);
         }
         if (ports.Count == 0) return true;
         if (await WaitForPortsFreeAsync(ports, TimeSpan.FromSeconds(5))) return true;
@@ -1411,9 +1436,9 @@ public class CoreManager
                 _runningPairUsesTun = true;
             }
             SubscribeExits();
-            _managedTunObserved = TunInterfaceProbe.IsUp(V2FlashLConstants.TunDeviceName, fresh: true);
+            _managedTunObserved = TunInterfaceProbe.IsUp(V2FluxConstants.TunDeviceName, fresh: true);
             StartTunWatchdog(generation);
-            V2FlashLHost.Current.OnHotSwitchRolledBack();
+            V2FluxHost.Current.OnHotSwitchRolledBack();
             return true;
         }
         catch (OperationCanceledException)

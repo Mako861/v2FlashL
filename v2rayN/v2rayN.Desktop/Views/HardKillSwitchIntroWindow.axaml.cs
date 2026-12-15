@@ -1,7 +1,7 @@
 using ServiceLib;
 using ServiceLib.Handler.Data;
 using ServiceLib.Manager;
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace v2rayN.Desktop.Views;
 
@@ -15,7 +15,7 @@ public partial class HardKillSwitchIntroWindow : Window
         btnContinue.Click += async (_, _) => await SaveAsync(chkEnableHard.IsChecked == true);
         btnLater.Click += async (_, _) => await SaveAsync(false);
         btnKillSwitchHelp.Click += async (_, _) =>
-            await new V2FlashLDocWindow(Common.V2FlashLDocs.KillSwitchTitle, Common.V2FlashLDocs.KillSwitchBody).ShowDialog(this);
+            await new V2FluxDocWindow(Common.V2FluxDocs.KillSwitchTitle, Common.V2FluxDocs.KillSwitchBody).ShowDialog(this);
     }
 
     private async Task SaveAsync(bool enable)
@@ -30,13 +30,13 @@ public partial class HardKillSwitchIntroWindow : Window
         try
         {
             var config = ConfigTextHandler.Config;
-            config.V2FlashLItem ??= new();
-            config.V2FlashLItem.KillSwitchHard = enable;
-            config.V2FlashLItem.HardKillSwitchIntroShown = true;
+            config.V2FluxItem ??= new();
+            config.V2FluxItem.KillSwitchHard = enable;
+            config.V2FluxItem.HardKillSwitchIntroShown = true;
             await ConfigTextHandler.SaveConfig();
-            if (!enable && V2FlashLHost.Current.IsHardKillSwitchArmed)
+            if (!enable && V2FluxHost.Current.IsHardKillSwitchArmed)
             {
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                await V2FluxHost.Current.DisarmHardKillSwitchAsync();
             }
         }
         catch (Exception ex)

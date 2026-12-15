@@ -169,7 +169,7 @@ public partial class ClashProxiesViewModel : MyReactiveObject
     private async Task UpdateModeVisibilityAsync()
     {
         var profile = await ConfigTextHandler.GetDefaultServer();
-        var show = profile?.PreSocksPort != V2FlashLConstants.PreSocksSentinel;
+        var show = profile?.PreSocksPort != V2FluxConstants.PreSocksSentinel;
         RxSchedulers.MainThreadScheduler.Schedule(() => BlShowRuleMode = show);
     }
 

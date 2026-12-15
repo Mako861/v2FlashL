@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Models.Configs;
 
@@ -212,11 +212,11 @@ public class ClashUIItem
     public List<ColumnItem> ConnectionsColumnItem { get; set; }
 }
 
-public class V2FlashLItem
+public class V2FluxItem
 {
     public string RoutingMode { get; set; } = "rule";
     public string UserRulesText { get; set; } = string.Empty;
-    public string GlobalRulesText { get; set; } = V2FlashLConstants.DefaultGlobalRulesText;
+    public string GlobalRulesText { get; set; } = V2FluxConstants.DefaultGlobalRulesText;
     public bool GlobalRulesDefaultSeeded { get; set; }
     public bool DoubleClickDefaultApplied { get; set; }
     public bool ThemeDefaultApplied { get; set; }

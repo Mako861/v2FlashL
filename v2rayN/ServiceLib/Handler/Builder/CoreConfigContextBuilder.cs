@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Handler.Builder;
 
@@ -545,8 +545,8 @@ public class CoreConfigContextBuilder
     /// <returns>A SOCKS profile item or null if not needed</returns>
     private static ProfileItem? GetPreSocksItem(Config config, ProfileItem node, ECoreType coreType)
     {
-        // v2FlashL: Mihomo replaces the stock TUN pre-core.
-        var v2flPreCore = V2FlashLHost.Current.CreateTunPreCore(node, config);
+        // v2Flux: Mihomo replaces the stock TUN pre-core.
+        var v2flPreCore = V2FluxHost.Current.CreateTunPreCore(node, config);
         if (v2flPreCore is not null)
         {
             return v2flPreCore;

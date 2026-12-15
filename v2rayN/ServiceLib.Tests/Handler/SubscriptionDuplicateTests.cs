@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Tests.Handler;
 
@@ -11,13 +11,13 @@ public class SubscriptionDuplicateTests
         TestDatabase.Initialize();
         var db = SQLiteHelper.Instance;
         var url = $"https://example.test/{Guid.NewGuid():N}";
-        var item = new SubItem { Id = Guid.NewGuid().ToString("N"), Url = url, Remarks = "original", SubItemType = ESubItemType.Subscription, UserAgent = V2FlashLConstants.UserAgentV2RayN, PreSocksPort = 1234 };
+        var item = new SubItem { Id = Guid.NewGuid().ToString("N"), Url = url, Remarks = "original", SubItemType = ESubItemType.Subscription, UserAgent = V2FluxConstants.UserAgentV2RayN, PreSocksPort = 1234 };
         var profile = new ProfileItem { IndexId = Guid.NewGuid().ToString("N"), Subid = item.Id, IsSub = true };
         try
         {
             await db.InsertAsync(item);
             await db.InsertAsync(profile);
-            await (await ConfigDbHandler.AddSubItem(url, SubscriptionMode.V2FlashL)).Should().BeEqualTo(ConfigDbHandler.DuplicateSubscriptionUrl);
+            await (await ConfigDbHandler.AddSubItem(url, SubscriptionMode.V2Flux)).Should().BeEqualTo(ConfigDbHandler.DuplicateSubscriptionUrl);
             await (await ConfigDbHandler.AddSubItem(url, SubscriptionMode.V2RayN)).Should().BeEqualTo(ConfigDbHandler.DuplicateSubscriptionUrl);
             await (await ConfigDbHandler.AddSubItem(new SubItem { Url = url, SubItemType = ESubItemType.Subscription })).Should().BeEqualTo(ConfigDbHandler.DuplicateSubscriptionUrl);
             var saved = await ConfigDbQuery.GetSubItem(item.Id);
@@ -42,7 +42,7 @@ public class SubscriptionDuplicateTests
         var url = $"https://example.test/{Guid.NewGuid():N}";
         try
         {
-            await (await ConfigDbHandler.AddSubItem(url, SubscriptionMode.V2FlashL)).Should().BeEqualTo(0);
+            await (await ConfigDbHandler.AddSubItem(url, SubscriptionMode.V2Flux)).Should().BeEqualTo(0);
             await (await db.TableAsync<SubItem>().CountAsync(x => x.Url == url)).Should().BeEqualTo(1);
         }
         finally

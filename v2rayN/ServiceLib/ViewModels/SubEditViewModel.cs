@@ -149,8 +149,8 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
     private static string DetectSubscriptionMode(SubItem item)
     {
         var ua = item.UserAgent ?? string.Empty;
-        if (item.PreSocksPort == V2FlashLConstants.PreSocksSentinel ||
-            ua.StartsWith(V2FlashLConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase))
+        if (item.PreSocksPort == V2FluxConstants.PreSocksSentinel ||
+            ua.StartsWith(V2FluxConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase))
         {
             return "v2Flux";
         }
@@ -159,7 +159,7 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
             return "Свой";
         }
         if (!string.IsNullOrEmpty(ua) &&
-            !ua.StartsWith(V2FlashLConstants.LegacyUserAgentPrefix, StringComparison.OrdinalIgnoreCase))
+            !ua.StartsWith(V2FluxConstants.LegacyUserAgentPrefix, StringComparison.OrdinalIgnoreCase))
         {
             return "Свой";
         }
@@ -171,18 +171,18 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
         switch (SubscriptionMode)
         {
             case "v2Flux":
-                SelectedSource.UserAgent = V2FlashLConstants.UserAgentV2FlashL;
-                SelectedSource.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+                SelectedSource.UserAgent = V2FluxConstants.UserAgentV2Flux;
+                SelectedSource.PreSocksPort = V2FluxConstants.PreSocksSentinel;
                 SelectedSource.CustomCoreType = ECoreType.Xray;
                 break;
             case "Свой":
                 // Custom mode: keep the fields the user filled in, but do not
-                // leave the managed sentinel that would force v2FlashL behavior.
-                if (SelectedSource.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+                // leave the managed sentinel that would force v2Flux behavior.
+                if (SelectedSource.PreSocksPort == V2FluxConstants.PreSocksSentinel)
                 {
                     SelectedSource.PreSocksPort = 0;
                 }
-                if (SelectedSource.UserAgent?.StartsWith(V2FlashLConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase) == true)
+                if (SelectedSource.UserAgent?.StartsWith(V2FluxConstants.UserAgentPrefix, StringComparison.OrdinalIgnoreCase) == true)
                 {
                     SelectedSource.UserAgent = string.Empty;
                 }
@@ -190,7 +190,7 @@ public partial class SubEditViewModel : MyReactiveObject, ICloseable
                 SelectedSource.CustomCoreType ??= ECoreType.Xray;
                 break;
             default:
-                SelectedSource.UserAgent = V2FlashLConstants.UserAgentV2RayN;
+                SelectedSource.UserAgent = V2FluxConstants.UserAgentV2RayN;
                 SelectedSource.PreSocksPort = 0;
                 SelectedSource.CustomCoreType = null;
                 break;

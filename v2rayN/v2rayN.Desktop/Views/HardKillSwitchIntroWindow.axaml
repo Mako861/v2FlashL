@@ -49,7 +49,7 @@
                     Text="3. Перезапустите v2Flux: при выходе и при успешном старте блокировка снимается автоматически." />
                 <TextBlock
                     TextWrapping="Wrap"
-                    Text="4. Аварийно: Linux — sudo nft delete table inet v2flashl; macOS — sudo pfctl -a v2flashl -F rules; Windows — закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
+                    Text="4. Аварийно: Linux — sudo nft delete table inet v2flux; macOS — sudo pfctl -a v2flux -F rules; Windows — закройте приложение (динамическая WFP-сессия исчезает) и запустите снова." />
                 <TextBlock
                     TextWrapping="Wrap"
                     Opacity="0.75"

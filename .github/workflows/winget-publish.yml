@@ -11,8 +11,8 @@ on:
 jobs:
   winget:
     name: Publish winget package
-    # Upstream-only: the package is 2dust.v2rayN, not the v2FlashL fork.
-    if: github.repository != 'Mako861/v2FlashL'
+    # Upstream-only: the package is 2dust.v2rayN, not the v2Flux fork.
+    if: github.repository != 'Mako861/v2Flux'
     runs-on: windows-latest
     steps:
       - name: Submit v2ray package to Windows Package Manager Community Repository

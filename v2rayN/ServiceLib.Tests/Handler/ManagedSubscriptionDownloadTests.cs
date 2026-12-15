@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Tests.Handler;
 
@@ -22,7 +22,7 @@ public class ManagedSubscriptionDownloadTests
             await result.Content.Should().BeEqualTo(payload);
             await result.UsedFallback.Should().BeFalse();
             await agents.Count.Should().BeEqualTo(1);
-            await agents[0].Should().BeEqualTo(V2FlashLConstants.UserAgentV2FlashL);
+            await agents[0].Should().BeEqualTo(V2FluxConstants.UserAgentV2Flux);
         }
     }
 
@@ -40,8 +40,8 @@ public class ManagedSubscriptionDownloadTests
         await result.Content.Should().BeEqualTo(Ordinary);
         await result.UsedFallback.Should().BeTrue();
         await agents.Count.Should().BeEqualTo(2);
-        await agents[0].Should().BeEqualTo(V2FlashLConstants.UserAgentV2FlashL);
-        await agents[1].Should().BeEqualTo(V2FlashLConstants.UserAgentV2RayN);
+        await agents[0].Should().BeEqualTo(V2FluxConstants.UserAgentV2Flux);
+        await agents[1].Should().BeEqualTo(V2FluxConstants.UserAgentV2RayN);
         await messages.Count.Should().BeEqualTo(1);
         await messages[0].Should().Contain("v2RayN");
     }
@@ -56,9 +56,9 @@ public class ManagedSubscriptionDownloadTests
         await one.UsedFallback.Should().BeTrue();
         await two.UsedFallback.Should().BeTrue();
         await agents.Count.Should().BeEqualTo(4);
-        await agents[2].Should().BeEqualTo(V2FlashLConstants.UserAgentV2FlashL);
+        await agents[2].Should().BeEqualTo(V2FluxConstants.UserAgentV2Flux);
         var failed = await ManagedSubscriptionDownload.Download("https://example.test/", true, "unchanged", (url, agent) =>
-            Task.FromResult(agent == V2FlashLConstants.UserAgentV2FlashL ? Ordinary : ""));
+            Task.FromResult(agent == V2FluxConstants.UserAgentV2Flux ? Ordinary : ""));
         var messages = new List<string>();
         ManagedSubscriptionDownload.NotifyFallback(failed.UsedFallback, false, messages.Add);
         await failed.Content.Should().BeEqualTo("");

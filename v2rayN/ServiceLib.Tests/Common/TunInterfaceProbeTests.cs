@@ -7,12 +7,12 @@ namespace ServiceLib.Tests.Common;
 public class TunInterfaceProbeTests
 {
     [Test]
-    [Arguments("v2flashl_tun", "Wintun Userspace Tunnel")]
-    [Arguments("v2flashl_tun 2", null)]
-    [Arguments(null, "Wintun Userspace Tunnel (v2flashl_tun)")]
+    [Arguments("v2flux_tun", "Wintun Userspace Tunnel")]
+    [Arguments("v2flux_tun 2", null)]
+    [Arguments(null, "Wintun Userspace Tunnel (v2flux_tun)")]
     public async Task MatchesAdapter_PresenceByAliasOrDescription(string? name, string? description)
     {
-        await Assert.That(TunInterfaceProbe.MatchesAdapter(name, description, "v2flashl_tun")).IsTrue();
+        await Assert.That(TunInterfaceProbe.MatchesAdapter(name, description, "v2flux_tun")).IsTrue();
     }
 
     [Test]
@@ -22,6 +22,6 @@ public class TunInterfaceProbeTests
     [Arguments(null, null)]
     public async Task MatchesAdapter_ForeignAdapters_AreRejected(string? name, string? description)
     {
-        await Assert.That(TunInterfaceProbe.MatchesAdapter(name, description, "v2flashl_tun")).IsFalse();
+        await Assert.That(TunInterfaceProbe.MatchesAdapter(name, description, "v2flux_tun")).IsFalse();
     }
 }

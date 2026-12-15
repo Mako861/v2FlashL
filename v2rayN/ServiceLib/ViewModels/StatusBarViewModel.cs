@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.ViewModels;
 
@@ -24,8 +24,8 @@ public partial class StatusBarViewModel : MyReactiveObject
     [Reactive]
     public partial RoutingItem SelectedRouting { get; set; }
 
-    private const string V2FlashLRoutingGlobalId = "v2flashl:global";
-    private const string V2FlashLRoutingRulesId = "v2flashl:rules";
+    private const string V2FluxRoutingGlobalId = "v2flux:global";
+    private const string V2FluxRoutingRulesId = "v2flux:rules";
     private readonly SemaphoreSlim _routingRefreshLock = new(1, 1);
     private readonly SemaphoreSlim _routingChangeLock = new(1, 1);
     private bool _updatingRoutings;
@@ -163,17 +163,17 @@ public partial class StatusBarViewModel : MyReactiveObject
         BlSystemProxyPacVisible = Utils.IsWindows();
         BlSystemProxyVisible = false;
         BlIsNonWindows = Utils.IsNonWindows();
-        _config.V2FlashLItem ??= new();
+        _config.V2FluxItem ??= new();
         HealthText = "ℹ️ Проверка состояния клиента…";
         HealthTooltip = "Проверяем состояние TUN, ядер и Kill Switch.";
         HealthTitle = "Проверка состояния клиента…";
         HealthDetail = HealthTooltip;
         HealthBusyDetail = "Применяем изменения…";
         _config.SystemProxyItem.SysProxyType = ESysProxyType.ForcedClear;
-        KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
+        KillSwitchOn = V2FluxHost.Current.KillSwitchEnabled;
         RefreshKillSwitchStatus();
 
-        if (V2FlashLHost.Current.IsTunOnlyMode)
+        if (V2FluxHost.Current.IsTunOnlyMode)
         {
             // Do not claim TUN before the View has requested privileges; otherwise
             // DoEnableTun sees config==UI and never asks for UAC/sudo.
@@ -226,9 +226,9 @@ public partial class StatusBarViewModel : MyReactiveObject
         ToggleKillSwitchCmd = ReactiveCommand.CreateFromTask(async () =>
         {
             var target = !KillSwitchOn;
-            var disarm = target ? null : await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
-            await V2FlashLHost.Current.SetKillSwitchAsync(target);
-            KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
+            var disarm = target ? null : await V2FluxHost.Current.DisarmHardKillSwitchAsync();
+            await V2FluxHost.Current.SetKillSwitchAsync(target);
+            KillSwitchOn = V2FluxHost.Current.KillSwitchEnabled;
             RefreshKillSwitchStatus();
             RefreshHealth();
             if (!target && disarm is { Success: false })
@@ -237,7 +237,7 @@ public partial class StatusBarViewModel : MyReactiveObject
             }
             else if (KillSwitchOn)
             {
-                var hard = _config.V2FlashLItem?.KillSwitchHard == true;
+                var hard = _config.V2FluxItem?.KillSwitchHard == true;
                 NoticeManager.Instance.SendMessageEx(hard
                     ? "Kill Switch активен (hard): при сбое ядер/TUN прямой выход блокируется. Снятие — переключателем или меню v2Flux."
                     : "Kill Switch активен (soft): при сбое ядер/TUN пара останавливается, но прямой выход в сеть не блокируется. Для блокировки включите Hard Kill Switch в настройках.");
@@ -315,7 +315,7 @@ public partial class StatusBarViewModel : MyReactiveObject
         await ChangeSystemProxyAsync(_config.SystemProxyItem.SysProxyType, false);
         if (KillSwitchOn)
         {
-            var hard = _config.V2FlashLItem?.KillSwitchHard == true;
+            var hard = _config.V2FluxItem?.KillSwitchHard == true;
             NoticeManager.Instance.SendMessageEx(hard
                 ? "Kill Switch активен (hard): при сбое ядер/TUN прямой выход блокируется. Снять: переключатель в статус-баре или трее."
                 : "Kill Switch активен (soft): при сбое ядер/TUN пара останавливается, но прямой выход в сеть не блокируется; снять — переключатель в статус-баре или трее.");
@@ -471,21 +471,21 @@ public partial class StatusBarViewModel : MyReactiveObject
         try
         {
             var profile = await ConfigTextHandler.GetDefaultServer();
-            var managed = profile?.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+            var managed = profile?.PreSocksPort == V2FluxConstants.PreSocksSentinel;
             if (managed)
             {
-                _config.V2FlashLItem ??= new();
-                var mode = _config.V2FlashLItem.RoutingMode?.ToLowerInvariant();
+                _config.V2FluxItem ??= new();
+                var mode = _config.V2FluxItem.RoutingMode?.ToLowerInvariant();
                 var global = new RoutingItem
                 {
-                    Id = V2FlashLRoutingGlobalId,
+                    Id = V2FluxRoutingGlobalId,
                     Remarks = "Global",
                     IsActive = mode == "global",
                     RuleNum = 0,
                 };
                 var rules = new RoutingItem
                 {
-                    Id = V2FlashLRoutingRulesId,
+                    Id = V2FluxRoutingRulesId,
                     Remarks = "Rules",
                     IsActive = mode != "global",
                     RuleNum = 1,
@@ -532,17 +532,17 @@ public partial class StatusBarViewModel : MyReactiveObject
         BeginHealthBusy("Применяем режим маршрутизации…");
         try
         {
-            if (selected.Id is V2FlashLRoutingGlobalId or V2FlashLRoutingRulesId)
+            if (selected.Id is V2FluxRoutingGlobalId or V2FluxRoutingRulesId)
             {
-                var mode = selected.Id == V2FlashLRoutingGlobalId ? "global" : "rule";
-                _config.V2FlashLItem ??= new();
-                if (!string.Equals(_config.V2FlashLItem.RoutingMode, mode, StringComparison.OrdinalIgnoreCase))
+                var mode = selected.Id == V2FluxRoutingGlobalId ? "global" : "rule";
+                _config.V2FluxItem ??= new();
+                if (!string.Equals(_config.V2FluxItem.RoutingMode, mode, StringComparison.OrdinalIgnoreCase))
                 {
-                    var previous = _config.V2FlashLItem.RoutingMode;
-                    _config.V2FlashLItem.RoutingMode = mode;
+                    var previous = _config.V2FluxItem.RoutingMode;
+                    _config.V2FluxItem.RoutingMode = mode;
                     if (await ConfigTextHandler.SaveConfig() != 0)
                     {
-                        _config.V2FlashLItem.RoutingMode = previous;
+                        _config.V2FluxItem.RoutingMode = previous;
                         if (ReferenceEquals(SelectedRouting, selected))
                         {
                             await RefreshRoutingsMenu();
@@ -556,7 +556,7 @@ public partial class StatusBarViewModel : MyReactiveObject
                     // A running managed pair can switch mode in-place via the
                     // Mihomo controller without recreating TUN; fall back to a
                     // full reload only when hot reload is unavailable.
-                    var hotReload = await V2FlashLHost.Current.TryHotReloadConfigAsync();
+                    var hotReload = await V2FluxHost.Current.TryHotReloadConfigAsync();
                     if (hotReload.Success)
                     {
                         NoticeManager.Instance.SendMessageEx(modeText + " Применено без перезапуска ядер.");
@@ -614,7 +614,7 @@ public partial class StatusBarViewModel : MyReactiveObject
             {
                 // TUN off is the main "stop VPN" action: traffic goes directly
                 // through the user's network. Ask for confirmation if enabled.
-                if (_config.V2FlashLItem?.ConfirmTunDisable != false)
+                if (_config.V2FluxItem?.ConfirmTunDisable != false)
                 {
                     var confirmed = await ShowYesNoInteraction.HandleSafe(
                         "Отключить TUN и остановить VPN? Трафик пойдёт напрямую через сеть пользователя.");
@@ -627,7 +627,7 @@ public partial class StatusBarViewModel : MyReactiveObject
                 // Do not report a direct network if the OS guard could not be
                 // removed: in that case the machine may stay offline, so keep
                 // TUN enabled and show the real error instead.
-                var disarm = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                var disarm = await V2FluxHost.Current.DisarmHardKillSwitchAsync();
                 if (!disarm.Success)
                 {
                     EnableTun = true;
@@ -698,7 +698,7 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     public async Task EnsureTunPrivilegesAsync(bool publishReload = true)
     {
-        if (!TunPreflightReady || !V2FlashLHost.Current.IsTunOnlyMode || _config.TunModeItem.EnableTun || _tunPreflightRunning)
+        if (!TunPreflightReady || !V2FluxHost.Current.IsTunOnlyMode || _config.TunModeItem.EnableTun || _tunPreflightRunning)
         {
             return;
         }
@@ -739,7 +739,7 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     public void RefreshHealth()
     {
-        var host = V2FlashLHost.Current;
+        var host = V2FluxHost.Current;
         var guardStatus = host.EgressGuardStatus;
         if (host.IsHardKillSwitchArmed)
         {
@@ -784,10 +784,10 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     public void RefreshKillSwitchStatus()
     {
-        var hardArmed = V2FlashLHost.Current.IsHardKillSwitchArmed;
-        var hardConfigured = _config.V2FlashLItem?.KillSwitchHard == true;
+        var hardArmed = V2FluxHost.Current.IsHardKillSwitchArmed;
+        var hardConfigured = _config.V2FluxItem?.KillSwitchHard == true;
         // Settings can be changed from another window; keep the bar switch in sync.
-        KillSwitchOn = V2FlashLHost.Current.KillSwitchEnabled;
+        KillSwitchOn = V2FluxHost.Current.KillSwitchEnabled;
         KillSwitchText = KillSwitchOn
             ? (hardArmed ? "Kill Switch: ON (hard, блокирует)" : hardConfigured ? "Kill Switch: ON (hard)" : "Kill Switch: ON (soft)")
             : "Kill Switch: OFF";
@@ -795,7 +795,7 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     private async Task ExportDiagnosticLog()
     {
-        var result = await V2FlashLHost.Current.ExportDiagnosticLogAsync();
+        var result = await V2FluxHost.Current.ExportDiagnosticLogAsync();
         if (result.Success && result.Data is string path)
         {
             NoticeManager.Instance.SendMessageEx($"Диагностический лог: {path}");

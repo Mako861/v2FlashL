@@ -98,30 +98,30 @@
                         <MenuItem x:Name="menuOpenTheFileLocation" Header="{x:Static resx:ResUI.menuOpenTheFileLocation}" />
                     </MenuItem>
 
-                    <MenuItem x:Name="menuV2FlashL" Header="v2Flux">
-                        <MenuItem x:Name="menuV2FlashLRules" Header="Rules" />
-                        <MenuItem x:Name="menuV2FlashLGlobalRules" Header="Правила для Global" />
+                    <MenuItem x:Name="menuV2Flux" Header="v2Flux">
+                        <MenuItem x:Name="menuV2FluxRules" Header="Rules" />
+                        <MenuItem x:Name="menuV2FluxGlobalRules" Header="Правила для Global" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLShowMihomo" Header="Показать загруженный конфиг Mihomo" />
-                        <MenuItem x:Name="menuV2FlashLShowXray" Header="Показать загруженный конфиг Xray" />
+                        <MenuItem x:Name="menuV2FluxShowMihomo" Header="Показать загруженный конфиг Mihomo" />
+                        <MenuItem x:Name="menuV2FluxShowXray" Header="Показать загруженный конфиг Xray" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLDiagnosticLog" Header="Diagnostic log" />
+                        <MenuItem x:Name="menuV2FluxDiagnosticLog" Header="Diagnostic log" />
                         <MenuItem
-                            x:Name="menuV2FlashLVpnDiagnostics"
+                            x:Name="menuV2FluxVpnDiagnostics"
                             Header="VPN diagnostics (Windows)"
                             IsVisible="{Binding BlIsWindows}" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLDisarmKillSwitch" Header="Снять Kill Switch сейчас" />
+                        <MenuItem x:Name="menuV2FluxDisarmKillSwitch" Header="Снять Kill Switch сейчас" />
                     </MenuItem>
 
                     <MenuItem x:Name="menuHelp" Header="{x:Static resx:ResUI.menuHelp}">
                         <MenuItem x:Name="menuCheckUpdate" Header="{x:Static resx:ResUI.menuCheckUpdate}" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLOnboarding" Header="Как импортировать подписку" />
-                        <MenuItem x:Name="menuV2FlashLKillSwitchHelp" Header="Kill Switch — справка" />
-                        <MenuItem x:Name="menuV2FlashLRulesHelp" Header="Редактор правил" />
+                        <MenuItem x:Name="menuV2FluxOnboarding" Header="Как импортировать подписку" />
+                        <MenuItem x:Name="menuV2FluxKillSwitchHelp" Header="Kill Switch — справка" />
+                        <MenuItem x:Name="menuV2FluxRulesHelp" Header="Редактор правил" />
                         <Separator />
-                        <MenuItem x:Name="menuV2FlashLGitHub" Header="GitHub v2Flux" />
+                        <MenuItem x:Name="menuV2FluxGitHub" Header="GitHub v2Flux" />
                         <MenuItem x:Name="menuV2RayNGitHub" Header="v2RayN (GitHub)" />
                         <Separator />
                         <MenuItem x:Name="menuAbout" Header="О программе" />

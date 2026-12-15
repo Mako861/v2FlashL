@@ -287,7 +287,7 @@ class RestBackend:
 
     def request(self, method, url, payload=None, file_path=None, missing_ok=False):
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "v2flashl-release"}
+                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "v2flux-release"}
         data = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")

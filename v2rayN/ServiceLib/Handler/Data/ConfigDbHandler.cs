@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Handler.Data;
 
@@ -1648,7 +1648,7 @@ public static class ConfigDbHandler
         bool isSub,
         SubItem subItem)
     {
-        if (subItem.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+        if (subItem.PreSocksPort == V2FluxConstants.PreSocksSentinel)
         {
             return -1; // Managed refresh has its own exclusive, transactional import path.
         }
@@ -1911,7 +1911,7 @@ public static class ConfigDbHandler
         if (isSub && subid.IsNotEmpty())
         {
             var subItem = await ConfigDbQuery.GetSubItem(subid);
-            if (subItem?.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            if (subItem?.PreSocksPort == V2FluxConstants.PreSocksSentinel)
             {
                 // A managed subscription must never fall back to URI/base64 or raw custom import.
                 return await ReplaceManagedSubscription(strData, subItem);
@@ -1923,7 +1923,7 @@ public static class ConfigDbHandler
 
         SubscriptionMode? subscriptionMode = null;
         var duplicateSubscription = false;
-        if (!isSub && V2FlashLHost.Current.IsEnabled)
+        if (!isSub && V2FluxHost.Current.IsEnabled)
         {
             var urls = new List<string>();
             foreach (var url in ExtractSubscriptionUrls(strData))
@@ -1935,7 +1935,7 @@ public static class ConfigDbHandler
             }
             if (urls.Count > 0)
             {
-                var chosen = await V2FlashLHost.Current.AskSubscriptionModeAsync(urls);
+                var chosen = await V2FluxHost.Current.AskSubscriptionModeAsync(urls);
                 if (chosen is null)
                 {
                     if (duplicateSubscription) NoticeManager.Instance.Enqueue(DuplicateSubscriptionMessage);
@@ -2067,7 +2067,7 @@ public static class ConfigDbHandler
                 profile.ConfigVersion = 4;
                 profile.Subid = subscription.Id;
                 profile.IsSub = true;
-                profile.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+                profile.PreSocksPort = V2FluxConstants.PreSocksSentinel;
                 var path = Path.GetFullPath(Utils.GetConfigPath(fileName));
                 await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
@@ -2209,15 +2209,15 @@ public static class ConfigDbHandler
             SubItemType = ESubItemType.Subscription,
             Url = url
         };
-        if (subscriptionMode == SubscriptionMode.V2FlashL)
+        if (subscriptionMode == SubscriptionMode.V2Flux)
         {
-            subItem.UserAgent = V2FlashLConstants.UserAgentV2FlashL;
+            subItem.UserAgent = V2FluxConstants.UserAgentV2Flux;
             subItem.CustomCoreType = ECoreType.Xray;
-            subItem.PreSocksPort = V2FlashLConstants.PreSocksSentinel;
+            subItem.PreSocksPort = V2FluxConstants.PreSocksSentinel;
         }
         else if (subscriptionMode == SubscriptionMode.V2RayN)
         {
-            subItem.UserAgent = V2FlashLConstants.UserAgentV2RayN;
+            subItem.UserAgent = V2FluxConstants.UserAgentV2RayN;
         }
 
         var uri = Utils.TryUri(url);

@@ -134,7 +134,7 @@ public sealed class AppManager
             // Always disarm the OS egress guard on real exit, even if it was
             // armed by a previous core failure (otherwise Linux/macOS rules
             // would survive and leave the user offline).
-            await V2FlashLHost.Current.OnAppClosingAsync();
+            await V2FluxHost.Current.OnAppClosingAsync();
             AppEvents.AppExitRequested.Publish();
             await Task.Delay(50); //Wait for AppExitRequested to be processed
 

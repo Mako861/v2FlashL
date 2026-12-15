@@ -21,7 +21,7 @@ permissions:
 jobs:
   publish:
     # Do not let the inherited signing flow modify the fork's release channel.
-    if: github.repository != 'Mako861/v2FlashL'
+    if: github.repository != 'Mako861/v2Flux'
     runs-on: ubuntu-26.04
     steps:
     - name: Import GPG private key

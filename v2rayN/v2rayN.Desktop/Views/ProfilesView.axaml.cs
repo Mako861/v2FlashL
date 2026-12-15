@@ -197,7 +197,7 @@ public partial class ProfilesView : ReactiveUserControl<ProfilesViewModel>
         => UpdateServerDetailColumns();
 
     /// <summary>
-    /// Custom (v2FlashL/Xray JSON) profiles have no meaningful port, transport
+    /// Custom (v2Flux/Xray JSON) profiles have no meaningful port, transport
     /// protocol or TLS columns; hide them when every visible profile is Custom.
     /// </summary>
     private void UpdateServerDetailColumns()

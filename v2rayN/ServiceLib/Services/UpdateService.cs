@@ -5,7 +5,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
     private readonly Config? _config = config;
     private readonly Func<bool, string, Task>? _updateFunc = updateFunc;
     private static readonly string _tag = "UpdateService";
-    private static readonly bool _guiUpdateDisabled = V2FlashLConstants.DisableGuiUpdate;
+    private static readonly bool _guiUpdateDisabled = V2FluxConstants.DisableGuiUpdate;
 
     private GitHubReleaseSource ReleaseSource => field ??= new(downloadService, progress => UpdateFunc(false, GetProgressMsg(progress)));
 
@@ -28,7 +28,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
 
         try
         {
-            await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, V2FlashLConstants.ProductName));
+            await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, V2FluxConstants.ProductName));
             var (status, download) = await FindGuiRelease(preRelease, installedVersion, target, cancellationToken);
             if (download is null)
             {
@@ -37,7 +37,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
             }
 
             releasePage = download.Page;
-            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, V2FlashLConstants.ProductName));
+            await UpdateFunc(false, string.Format(ResUI.MsgParsingSuccessfully, V2FluxConstants.ProductName));
             using var client = new HttpClient(downloadService.Handler, false)
             {
                 Timeout = Global.ProxyFetch,
@@ -135,7 +135,7 @@ public partial class UpdateService(DownloadService downloadService, Config confi
         }
         if (installedVersion >= remoteVersion)
         {
-            return (new UpdateResult(false, string.Format(ResUI.IsLatestN, V2FlashLConstants.ProductName, installedVersion.ToStandardVersionString("v"))), null);
+            return (new UpdateResult(false, string.Format(ResUI.IsLatestN, V2FluxConstants.ProductName, installedVersion.ToStandardVersionString("v"))), null);
         }
 
         var page = IsHttpsUrl(release.HtmlUrl) ? release.HtmlUrl! : $"{coreInfo.Url}/tag/{Uri.EscapeDataString(release.TagName!)}";

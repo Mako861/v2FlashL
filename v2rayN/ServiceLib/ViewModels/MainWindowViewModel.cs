@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.ViewModels;
 
@@ -697,7 +697,7 @@ public partial class MainWindowViewModel : MyReactiveObject
                 return;
             }
 
-            var managedProfile = profileItem.PreSocksPort == V2FlashLConstants.PreSocksSentinel;
+            var managedProfile = profileItem.PreSocksPort == V2FluxConstants.PreSocksSentinel;
             if (managedProfile && isStartup)
             {
                 // TUN is intentionally off at startup. Do not auto-start a
@@ -723,7 +723,18 @@ public partial class MainWindowViewModel : MyReactiveObject
 
             var coreStarted = await Task.Run(async () =>
             {
-                var ok = await LoadCore(allResult.MainResult.Context, allResult.PreSocksResult?.Context);
+                // First try the in-place hot-switch. If it fails (for example the
+                // Mihomo controller reload timed out on Windows), retry as a full
+                // reload so the requested profile and TUN actually start instead of
+                // leaving the user with an error dialog and the old configuration.
+                var ok = await CoreManager.Instance.LoadCore(allResult.MainResult.Context,
+                    allResult.PreSocksResult?.Context, allowHotSwitch: true, showHotSwitchError: false);
+                if (!ok && CoreManager.Instance.LastLoadHotSwitchFailed)
+                {
+                    Logging.SaveLog("Reload: hot-switch failed; retrying as full reload to apply the requested profile");
+                    ok = await CoreManager.Instance.LoadCore(allResult.MainResult.Context,
+                        allResult.PreSocksResult?.Context, allowHotSwitch: false, showHotSwitchError: true);
+                }
                 if (!ok)
                 {
                     return false;

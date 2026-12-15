@@ -9,5 +9,5 @@ public enum ETheme
     Desert,
     Dusk,
     NightSky,
-    V2FlashL
+    V2Flux
 }

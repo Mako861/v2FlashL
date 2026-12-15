@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Handler.Data;
 
@@ -35,12 +35,40 @@ public static class ConfigTextHandler
     /// Initialize default values for missing configuration sections
     /// </summary>
     /// <returns>Config object containing application settings or null if there's an error</returns>
+    /// <summary>
+    /// Pre-rename user configs stored the mod settings under a legacy V2Fl*Item
+    /// key. Move that object to the current V2FluxItem key without keeping the
+    /// old brand in source; all other keys are untouched.
+    /// </summary>
+    private static string MigrateLegacyConfigKeys(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root) return json;
+            var legacy = root.Select(pair => pair.Key)
+                .FirstOrDefault(key => key != "V2FluxItem"
+                    && key.StartsWith("V2Fl", StringComparison.Ordinal)
+                    && key.EndsWith("Item", StringComparison.Ordinal));
+            if (legacy is null) return json;
+            var value = root[legacy];
+            root.Remove(legacy);
+            if (!root.ContainsKey("V2FluxItem")) root["V2FluxItem"] = value;
+            return root.ToJsonString();
+        }
+        catch
+        {
+            Logging.SaveLog("MigrateLegacyConfigKeys Exception");
+            return json;
+        }
+    }
+
     private static Config? LoadConfig()
     {
         Config? config = null;
         var result = EmbedUtils.LoadResource(Utils.GetConfigPath(_configRes));
         if (result.IsNotEmpty())
         {
+            result = MigrateLegacyConfigKeys(result);
             config = JsonUtils.Deserialize<Config>(result);
         }
         else
@@ -111,18 +139,18 @@ public static class ConfigTextHandler
             EnableTun = false,
             Mtu = 9000,
             IcmpRouting = Global.TunIcmpRoutingPolicies.First(),
-            // v2FlashL replaces the stock pre-core with Mihomo; the legacy
+            // v2Flux replaces the stock pre-core with Mihomo; the legacy
             // sing-box protect path is not used.
             EnableLegacyProtect = false,
         };
-        config.V2FlashLItem ??= new();
-        if (!config.V2FlashLItem.GlobalRulesDefaultSeeded)
+        config.V2FluxItem ??= new();
+        if (!config.V2FluxItem.GlobalRulesDefaultSeeded)
         {
             // Seed the built-in Russian bypass once; a user-cleared set stays empty.
-            config.V2FlashLItem.GlobalRulesDefaultSeeded = true;
-            if (config.V2FlashLItem.GlobalRulesText.IsNullOrEmpty())
+            config.V2FluxItem.GlobalRulesDefaultSeeded = true;
+            if (config.V2FluxItem.GlobalRulesText.IsNullOrEmpty())
             {
-                config.V2FlashLItem.GlobalRulesText = V2FlashLConstants.DefaultGlobalRulesText;
+                config.V2FluxItem.GlobalRulesText = V2FluxConstants.DefaultGlobalRulesText;
             }
         }
         config.GuiItem ??= new();
@@ -134,18 +162,18 @@ public static class ConfigTextHandler
         config.SubscriptionWorkflowItem ??= new();
 
         config.UiItem ??= new();
-        if (!config.V2FlashLItem.ThemeDefaultApplied)
+        if (!config.V2FluxItem.ThemeDefaultApplied)
         {
-            config.V2FlashLItem.ThemeDefaultApplied = true;
+            config.V2FluxItem.ThemeDefaultApplied = true;
             if (config.UiItem.CurrentTheme.IsNullOrEmpty()
                 || config.UiItem.CurrentTheme.Equals(nameof(ETheme.FollowSystem), StringComparison.OrdinalIgnoreCase))
             {
-                config.UiItem.CurrentTheme = nameof(ETheme.V2FlashL);
+                config.UiItem.CurrentTheme = nameof(ETheme.V2Flux);
             }
         }
-        if (!config.V2FlashLItem.DoubleClickDefaultApplied)
+        if (!config.V2FluxItem.DoubleClickDefaultApplied)
         {
-            config.V2FlashLItem.DoubleClickDefaultApplied = true;
+            config.V2FluxItem.DoubleClickDefaultApplied = true;
             config.UiItem.DoubleClick2Activate = true;
         }
         config.UiItem.MainColumnItem ??= [];

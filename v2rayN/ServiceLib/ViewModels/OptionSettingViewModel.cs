@@ -108,23 +108,23 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
 
     #endregion Tun mode
 
-    #region v2FlashL
+    #region v2Flux
 
     [Reactive] public partial bool KillSwitchEnabled { get; set; }
     [Reactive] public partial bool KillSwitchHardEnabled { get; set; }
     [Reactive] public partial bool ConfirmTunDisable { get; set; }
     [Reactive] public partial string EgressGuardStatus { get; set; }
-    [Reactive] public partial string V2FlashLUserRulesText { get; set; }
-    public string V2FlashLArchivePath { get; } = Path.Combine(Utils.GetBinConfigPath(), "v2flashl-archive");
+    [Reactive] public partial string V2FluxUserRulesText { get; set; }
+    public string V2FluxArchivePath { get; } = Path.Combine(Utils.GetBinConfigPath(), "v2flux-archive");
 
     public void RefreshEgressGuardStatus()
     {
-        EgressGuardStatus = V2FlashLHost.Current.IsHardKillSwitchArmed
-            ? (V2FlashLHost.Current.EgressGuardStatus ?? "Kill Switch: ON (hard)")
-            : (V2FlashLHost.Current.EgressGuardStatus ?? "Kill Switch (hard) не активен");
+        EgressGuardStatus = V2FluxHost.Current.IsHardKillSwitchArmed
+            ? (V2FluxHost.Current.EgressGuardStatus ?? "Kill Switch: ON (hard)")
+            : (V2FluxHost.Current.EgressGuardStatus ?? "Kill Switch (hard) не активен");
     }
 
-    #endregion v2FlashL
+    #endregion v2Flux
 
     #region CoreType
 
@@ -237,10 +237,10 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         SystemProxyExceptions = _config.SystemProxyItem.SystemProxyExceptions;
         CustomSystemProxyPacPath = _config.SystemProxyItem.CustomSystemProxyPacPath;
         CustomSystemProxyScriptPath = _config.SystemProxyItem.CustomSystemProxyScriptPath;
-        _config.V2FlashLItem ??= new();
-        KillSwitchEnabled = _config.V2FlashLItem.KillSwitchEnabled;
-        KillSwitchHardEnabled = _config.V2FlashLItem.KillSwitchHard;
-        ConfirmTunDisable = _config.V2FlashLItem.ConfirmTunDisable;
+        _config.V2FluxItem ??= new();
+        KillSwitchEnabled = _config.V2FluxItem.KillSwitchEnabled;
+        KillSwitchHardEnabled = _config.V2FluxItem.KillSwitchHard;
+        ConfirmTunDisable = _config.V2FluxItem.ConfirmTunDisable;
         RefreshEgressGuardStatus();
 
         #endregion System proxy
@@ -419,11 +419,11 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         _config.SystemProxyItem.CustomSystemProxyPacPath = CustomSystemProxyPacPath;
         _config.SystemProxyItem.CustomSystemProxyScriptPath = CustomSystemProxyScriptPath;
 
-        //v2FlashL
-        _config.V2FlashLItem ??= new();
-        _config.V2FlashLItem.KillSwitchEnabled = KillSwitchEnabled;
-        _config.V2FlashLItem.KillSwitchHard = KillSwitchHardEnabled;
-        _config.V2FlashLItem.ConfirmTunDisable = ConfirmTunDisable;
+        //v2Flux
+        _config.V2FluxItem ??= new();
+        _config.V2FluxItem.KillSwitchEnabled = KillSwitchEnabled;
+        _config.V2FluxItem.KillSwitchHard = KillSwitchHardEnabled;
+        _config.V2FluxItem.ConfirmTunDisable = ConfirmTunDisable;
         // User rules are edited only in the dedicated editor; do not overwrite
         // them with a stale copy held by this dialog.
 
@@ -439,10 +439,10 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         _config.TunModeItem.RouteExcludeAddress = Utils.String2List(TunRouteExcludeAddress);
         _config.TunModeItem.IPv4Address = TunIPv4Address;
         _config.TunModeItem.IPv6Address = TunIPv6Address;
-        if (V2FlashLHost.Current.IsTunOnlyMode)
+        if (V2FluxHost.Current.IsTunOnlyMode)
         {
             // Keep persisted TUN settings consistent with the forced safe
-            // envelope used by V2FlashLHostImpl.BuildTunSettings.
+            // envelope used by V2FluxHostImpl.BuildTunSettings.
             _config.TunModeItem.AutoRoute = true;
             _config.TunModeItem.StrictRoute = true;
             _config.TunModeItem.DnsMode = null;
@@ -458,9 +458,9 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
             // Statistics / realtime speed toggles take effect immediately.
             await StatisticsManager.Instance.Reconfigure(_config);
             AppManager.Instance.Reset();
-            if ((!KillSwitchHardEnabled || !KillSwitchEnabled) && V2FlashLHost.Current.IsHardKillSwitchArmed)
+            if ((!KillSwitchHardEnabled || !KillSwitchEnabled) && V2FluxHost.Current.IsHardKillSwitchArmed)
             {
-                var disarm = await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+                var disarm = await V2FluxHost.Current.DisarmHardKillSwitchAsync();
                 if (!disarm.Success)
                 {
                     NoticeManager.Instance.Enqueue($"Не удалось снять Kill Switch: {disarm.Msg}");

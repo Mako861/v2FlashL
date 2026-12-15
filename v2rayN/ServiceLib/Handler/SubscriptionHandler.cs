@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Handler;
 
@@ -146,7 +146,7 @@ public class SubscriptionHandler(
             }
 
             // Managed negotiation owns the User-Agent even if a custom header was saved.
-            if (_item.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            if (_item.PreSocksPort == V2FluxConstants.PreSocksSentinel)
             {
                 requestHeaders.Remove("User-Agent");
             }
@@ -157,9 +157,9 @@ public class SubscriptionHandler(
 
         private async Task<string> DownloadSubscriptionContent(string url)
         {
-            var userAgent = _item.UserAgent.IsNullOrEmpty() ? V2FlashLConstants.UserAgentV2RayN : _item.UserAgent;
+            var userAgent = _item.UserAgent.IsNullOrEmpty() ? V2FluxConstants.UserAgentV2RayN : _item.UserAgent;
             var result = await ManagedSubscriptionDownload.Download(url,
-                _item.PreSocksPort == V2FlashLConstants.PreSocksSentinel, userAgent, DownloadWithAgent);
+                _item.PreSocksPort == V2FluxConstants.PreSocksSentinel, userAgent, DownloadWithAgent);
             UsedFallback |= result.UsedFallback;
             return result.Content;
 
@@ -179,7 +179,7 @@ public class SubscriptionHandler(
             // Download main subscription content
             var result = await DownloadMainSubscription();
 
-            if (_item.PreSocksPort == V2FlashLConstants.PreSocksSentinel)
+            if (_item.PreSocksPort == V2FluxConstants.PreSocksSentinel)
             {
                 // Managed feeds are JSON documents, not newline-delimited lists. Validate each
                 // response independently and do not replace the subscription on a partial refresh.
@@ -233,7 +233,7 @@ public class SubscriptionHandler(
             var url = Utils.GetPunycode(_item.Url.TrimEx());
 
             // Managed subscriptions require the provider's raw Xray JSON.
-            if (_item.PreSocksPort != V2FlashLConstants.PreSocksSentinel && _item.ConvertTarget.IsNotEmpty())
+            if (_item.PreSocksPort != V2FluxConstants.PreSocksSentinel && _item.ConvertTarget.IsNotEmpty())
             {
                 var subConvertUrl = _handler._config.GuiItem.SubConvertUrl.IsNullOrEmpty()
                     ? Global.SubConvertUrls.FirstOrDefault()

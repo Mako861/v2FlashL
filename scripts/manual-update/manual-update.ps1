@@ -44,11 +44,11 @@
 
 .PARAMETER StagePath
     Необязательная папка распаковки. По умолчанию:
-    $env:TEMP\v2flashl-manual-update.
+    $env:TEMP\v2flux-manual-update.
 
 .PARAMETER BackupPath
     Необязательный путь резервной копии. По умолчанию рядом с установкой:
-    v2flashl-backup-<yyyyMMdd-HHmmss>.
+    v2flux-backup-<yyyyMMdd-HHmmss>.
 
 .PARAMETER KeepBackup
     Оставить резервную копию. Она сохраняется по умолчанию в любом случае,
@@ -71,13 +71,13 @@
 .EXAMPLE
     pwsh -NoProfile -File .\manual-update.ps1 `
         -ZipPath "$env:USERPROFILE\Downloads\v2Flux-windows-64-desktop.zip" `
-        -InstallPath "C:\Apps\v2FlashL" `
+        -InstallPath "C:\Apps\v2Flux" `
         -SumsPath "$env:USERPROFILE\Downloads\SHA256SUMS.txt"
 
 .EXAMPLE
     pwsh -NoProfile -File .\manual-update.ps1 `
         -ZipPath "$env:USERPROFILE\Downloads\v2Flux-windows-64-desktop.zip" `
-        -InstallPath "C:\Apps\v2FlashL" `
+        -InstallPath "C:\Apps\v2Flux" `
         -ExpectedSha256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" `
         -WhatIf
 #>
@@ -1396,7 +1396,7 @@ function Invoke-ManualUpdate {
     }
     $tempBase = Get-NormalizedPath -Path $tempBase
     if ([string]::IsNullOrWhiteSpace($StagePath)) {
-        $StagePath = Join-Path -Path $tempBase -ChildPath 'v2flashl-manual-update'
+        $StagePath = Join-Path -Path $tempBase -ChildPath 'v2flux-manual-update'
     }
     $stageRoot = Get-NormalizedPath -Path $StagePath
     Confirm-SeparatePath -Name 'StagePath' -Path $stageRoot -InstallRoot $installRoot
@@ -1407,7 +1407,7 @@ function Invoke-ManualUpdate {
             throw ("Не удалось определить родительскую папку установки: {0}" -f $installRoot)
         }
         $timestamp = Get-TimestampText -Format 'yyyyMMdd-HHmmss'
-        $BackupPath = Join-Path -Path $installParent -ChildPath ('v2flashl-backup-' + $timestamp)
+        $BackupPath = Join-Path -Path $installParent -ChildPath ('v2flux-backup-' + $timestamp)
     }
     $backupRoot = Get-NormalizedPath -Path $BackupPath
     Confirm-SeparatePath -Name 'BackupPath' -Path $backupRoot -InstallRoot $installRoot
@@ -1545,7 +1545,7 @@ function Invoke-ManualUpdate {
             -ExistingItems $existingData
         Write-Host ("Резервная копия: {0}" -f $backupRoot) -ForegroundColor Green
 
-        $rollbackRoot = Join-Path -Path $tempBase -ChildPath ('v2flashl-manual-update-rollback-' + [guid]::NewGuid().ToString('N'))
+        $rollbackRoot = Join-Path -Path $tempBase -ChildPath ('v2flux-manual-update-rollback-' + [guid]::NewGuid().ToString('N'))
         if (Test-PathUnderDirectory -BasePath $installRoot -CandidatePath $rollbackRoot) {
             throw ("Временная папка отката оказалась внутри установки: {0}" -f $rollbackRoot)
         }

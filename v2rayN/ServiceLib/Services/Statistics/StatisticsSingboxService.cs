@@ -1,5 +1,5 @@
 using System.Net.WebSockets;
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace ServiceLib.Services.Statistics;
 
@@ -10,7 +10,7 @@ public class StatisticsSingboxService
     private readonly Func<ServerSpeedItem, Task>? _updateFunc;
 
     /// <summary>
-    /// Traffic stream of the Clash/Mihomo controller. In v2FlashL's managed
+    /// Traffic stream of the Clash/Mihomo controller. In v2Flux's managed
     /// mode the controller port/secret are owned by the running plan, so use
     /// those instead of the stock StatePort2 guess.
     /// </summary>
@@ -18,7 +18,7 @@ public class StatisticsSingboxService
     {
         get
         {
-            if (V2FlashLHost.Current.ClashControllerPort is int controllerPort and > 0)
+            if (V2FluxHost.Current.ClashControllerPort is int controllerPort and > 0)
             {
                 return $"ws://{Global.Loopback}:{controllerPort}/traffic";
             }

@@ -1,10 +1,10 @@
-name: v2FlashL release (Windows and Linux)
+name: v2Flux release (Windows and Linux)
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing v2FlashL version tag (vX.Y.Z.R)
+        description: Existing v2Flux version tag (vX.Y.Z.R)
         required: true
         type: string
       publish:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v2flashl-release-${{ inputs.tag }}
+  group: v2flux-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -47,19 +47,19 @@ jobs:
       - name: Run .NET tests
         run: |
           dotnet test --project v2rayN/ServiceLib.Tests -c Release
-          dotnet test --project v2rayN/V2FlashL.Tests -c Release
+          dotnet test --project v2rayN/V2Flux.Tests -c Release
       - name: Build and verify four packages
         run: |
           python3 scripts/release/build.py --require-tag --expect-tag "$RELEASE_TAG" --dist artifacts/candidate
           python3 scripts/release/publish.py --dist artifacts/candidate --dry-run
       - uses: actions/upload-artifact@v7
         with:
-          name: v2FlashL-release
+          name: v2Flux-release
           path: artifacts/candidate/
           if-no-files-found: error
 
   publish:
-    if: inputs.publish && github.repository == 'Mako861/v2FlashL' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: inputs.publish && github.repository == 'Mako861/v2Flux' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: v2FlashL-release
+          name: v2Flux-release
           path: artifacts/candidate
       - name: Verify the tag and publish the finalized draft
         env:

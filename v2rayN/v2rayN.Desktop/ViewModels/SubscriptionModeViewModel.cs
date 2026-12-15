@@ -1,4 +1,4 @@
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 
 namespace v2rayN.Desktop.ViewModels;
 
@@ -25,7 +25,7 @@ public class SubscriptionModeViewModel : MyReactiveObject
             _selectedMode = value;
             this.RaisePropertyChanged();
             this.RaisePropertyChanged(nameof(IsV2RayN));
-            this.RaisePropertyChanged(nameof(IsV2FlashL));
+            this.RaisePropertyChanged(nameof(IsV2Flux));
         }
     }
 
@@ -38,12 +38,12 @@ public class SubscriptionModeViewModel : MyReactiveObject
         }
     }
 
-    public bool IsV2FlashL
+    public bool IsV2Flux
     {
-        get => SelectedMode == SubscriptionMode.V2FlashL;
+        get => SelectedMode == SubscriptionMode.V2Flux;
         set
         {
-            if (value) SelectedMode = SubscriptionMode.V2FlashL;
+            if (value) SelectedMode = SubscriptionMode.V2Flux;
         }
     }
 }

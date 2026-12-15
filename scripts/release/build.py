@@ -116,10 +116,10 @@ def version_info():
         raise ValueError("Directory.Build.props must specify a four-part release Version")
     base, revision = version.rsplit(".", 1)
     suffix = f"-{int(revision):02d}"
-    constants = (SOURCE / "ServiceLib/V2FlashL/V2FlashLConstants.cs").read_text(encoding="utf-8-sig")
+    constants = (SOURCE / "ServiceLib/V2Flux/V2FluxConstants.cs").read_text(encoding="utf-8-sig")
     if (f'BaseVersion = "{base}";' not in constants or f'DisplayVersion = BaseVersion + "{suffix}";' not in constants
             or f'UpdateRepository = "{CHANNEL}";' not in constants):
-        raise ValueError("release metadata does not match V2FlashLConstants.cs")
+        raise ValueError("release metadata does not match V2FluxConstants.cs")
     return version, base, base + suffix
 
 

@@ -19,11 +19,11 @@
 1. **Смотрит прошлый релиз.** Ориентир – последний опубликованный релиз, а не
    просто предыдущий тег: на 2026-12-15 это `v8.0.5.6` (`26d74dcf`),
    `v8.0.5.5` – неполный исторический выпуск, в рабочем дереве готовится
-   `8.0.5.11`. Актуальные версии и статус – в [README](../../../README.md),
+   `8.0.5.12`. Актуальные версии и статус – в [README](../../../README.md),
    [PROGRESS](../../../PROGRESS.md) и [docs/releases.md](../../../docs/releases.md);
    теги – `git tag --sort=-v:refname` в репозитории `v2Flux`; опубликованные
    релизы – GitHub Releases. Убедиться, что версия в `Directory.Build.props` и
-   отображаемая версия в `V2FlashLConstants.cs` подняты относительно прошлого
+   отображаемая версия в `V2FluxConstants.cs` подняты относительно прошлого
    релиза и согласованы; если нет – поднять и указать это в отчёте.
 2. **Пишет release note.** Основной источник – фактический diff между прошлым
    релизом и текущим кодом в репозитории `v2Flux`, включая незакоммиченные
@@ -77,10 +77,11 @@
 вступительного абзаца, ни патч-нотов перед таблицами быть не должно. Только
 после таблиц идут патч-ноты.
 
-- Продукт в release note и в подписях таблиц называется **v2Flux** (имя
-  v2FlashL заменено). Имена ZIP и папок внутри архивов – `v2Flux-…`.
-  Технические имена (процесс и исполняемый файл `v2rayN`, UA `v2FlashL/…`,
-  имена проектов/классов) могут сохраняться.
+- Продукт в release note, подписях таблиц, UI, UA и именах файлов называется
+  **v2Flux**; старое имя бренда не должно встречаться в коде, документации,
+  release note, UA или именах артефактов. Имена ZIP и папок внутри архивов –
+  `v2Flux-…`. Единственное техническое имя вне бренда – процесс и исполняемый
+  файл `v2rayN` (совместимость с v2RayN).
 - В каждой таблице – все четыре платформы и `SHA256SUMS.txt` на тот же тег.
   Русские подписи: «Скачать v2Flux для Windows x64», «Скачать v2Flux для
   Windows arm64», «Скачать v2Flux для Linux x64», «Скачать v2Flux для Linux
@@ -165,7 +166,7 @@
     git submodule update --init --recursive
     python3 -m unittest discover -s scripts/release -p 'test_*.py'
     dotnet test --project v2rayN/ServiceLib.Tests -c Release
-    dotnet test --project v2rayN/V2FlashL.Tests -c Release
+    dotnet test --project v2rayN/V2Flux.Tests -c Release
     python3 scripts/release/build.py --expect-tag "$tag" --dist "$dist"
 )
 ```
@@ -288,7 +289,7 @@ git --no-pager status --short --branch --untracked-files=all
 
 Автора Git настраивать не нужно: коммиты и теги делает Windows, где уже настроены аккаунт и авторизация. Контейнер ничего не коммитит.
 
-Для нового выпуска поднимите [версию проекта](../../v2rayN/Directory.Build.props) и согласуйте [отображаемую версию](../../v2rayN/ServiceLib/V2FlashL/V2FlashLConstants.cs). Например: `8.0.5.6` и `8.0.5-06`. Старый тег не переиспользуйте.
+Для нового выпуска поднимите [версию проекта](../../v2rayN/Directory.Build.props) и согласуйте [отображаемую версию](../../v2rayN/ServiceLib/V2Flux/V2FluxConstants.cs). Например: `8.0.5.6` и `8.0.5-06`. Старый тег не переиспользуйте.
 
 Если в `git status` только нужные изменения, подготовьте их к коммиту:
 
@@ -368,7 +369,7 @@ git push origin master
     fi
     python3 -m unittest discover -s scripts/release -p 'test_*.py'
     dotnet test --project v2rayN/ServiceLib.Tests -c Release
-    dotnet test --project v2rayN/V2FlashL.Tests -c Release
+    dotnet test --project v2rayN/V2Flux.Tests -c Release
     python3 scripts/release/build.py --require-tag --expect-tag "$tag" --dist "$dist"
     python3 scripts/release/publish.py --dist "$dist" --expect-tag "$tag" --dry-run
     printf '\nГОТОВО К ПРОВЕРКЕ НА WINDOWS: %s/%s\n' "$PWD" "$dist"

@@ -1363,23 +1363,23 @@
                             Text="v2Flux работает только в режиме TUN. Устаревшая защита TUN из оригинала не используется: TUN поднимает Mihomo, Xray только подключается к серверу." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Kill Switch" />
-                            <CheckBox x:Name="chkV2FlashLKillSwitch" IsChecked="{Binding KillSwitchEnabled, Mode=TwoWay}" />
+                            <CheckBox x:Name="chkV2FluxKillSwitch" IsChecked="{Binding KillSwitchEnabled, Mode=TwoWay}" />
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Text="Kill Switch (soft): при подтверждённом сбое ядра/TUN пара останавливается, но прямой выход в сеть не блокируется. Для блокировки egress включите Hard Kill Switch." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Подтверждать отключение TUN (VPN)" />
-                            <CheckBox x:Name="chkV2FlashLConfirmTunDisable" IsChecked="{Binding ConfirmTunDisable, Mode=TwoWay}" />
+                            <CheckBox x:Name="chkV2FluxConfirmTunDisable" IsChecked="{Binding ConfirmTunDisable, Mode=TwoWay}" />
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Text="Переключатель «Включить TUN» — основной выключатель VPN: OFF останавливает ядра, и трафик идёт напрямую. При включённой настройке выключение спрашивает подтверждение и не запускает hard Kill Switch." />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock VerticalAlignment="Center" Text="Hard Kill Switch (WFP / nftables / pf)" />
-                            <CheckBox x:Name="chkV2FlashLKillSwitchHard" IsChecked="{Binding KillSwitchHardEnabled, Mode=TwoWay}" />
+                            <CheckBox x:Name="chkV2FluxKillSwitchHard" IsChecked="{Binding KillSwitchHardEnabled, Mode=TwoWay}" />
                         </StackPanel>
                         <TextBlock TextWrapping="Wrap" Text="Hard-режим блокирует egress на уровне ОС при сбое ядер/TUN: разрешены loopback, TUN, LAN, DHCP; в обычном режиме не активен. Снятие – переключатель Kill Switch в статус-баре или трее либо меню v2Flux → «Снять Kill Switch сейчас» в главном окне; при закрытии программы блокировка снимается." />
                         <TextBlock TextWrapping="Wrap" Text="{Binding EgressGuardStatus}" />
                         <TextBlock Text="Сгенерированные конфиги:" />
-                        <TextBox IsReadOnly="True" Text="{Binding V2FlashLArchivePath}" />
-                        <Button x:Name="btnOpenV2FlashLArchive" Content="Открыть папку конфигов" />
+                        <TextBox IsReadOnly="True" Text="{Binding V2FluxArchivePath}" />
+                        <Button x:Name="btnOpenV2FluxArchive" Content="Открыть папку конфигов" />
                         <TextBlock
                             Margin="0,8,0,0"
                             FontWeight="SemiBold"
@@ -1387,7 +1387,7 @@
                         <TextBlock
                             TextWrapping="Wrap"
                             Text="Редактор v2Flux: таблица с поиском и проверкой, включение/выключение, порядок, raw-режим и предпросмотр. Порядок правил = порядок в Mihomo." />
-                        <Button x:Name="btnOpenV2FlashLUserRules" Content="Открыть редактор правил" />
+                        <Button x:Name="btnOpenV2FluxUserRules" Content="Открыть редактор правил" />
                         <TextBlock
                             Margin="0,8,0,0"
                             FontWeight="SemiBold"

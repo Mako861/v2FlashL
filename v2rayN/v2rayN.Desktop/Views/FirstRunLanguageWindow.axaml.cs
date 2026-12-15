@@ -1,6 +1,6 @@
 using Avalonia.Input;
 using Avalonia.Media;
-using ServiceLib.V2FlashL;
+using ServiceLib.V2Flux;
 using System.Globalization;
 using v2rayN.Desktop.Common;
 
@@ -17,14 +17,14 @@ public partial class FirstRunLanguageWindow : Window
     {
         InitializeComponent();
         var config = ConfigTextHandler.Config;
-        config.V2FlashLItem ??= new();
+        config.V2FluxItem ??= new();
         _step = config.UiItem.CurrentLanguage.IsNullOrEmpty() ? 0
-            : config.V2FlashLItem.HardKillSwitchIntroShown != true ? 1 : 2;
+            : config.V2FluxItem.HardKillSwitchIntroShown != true ? 1 : 2;
         cmbLanguages.ItemsSource = Global.LanguageOptions;
         cmbLanguages.SelectedItem = Global.LanguageOptions.FirstOrDefault(x => x.Value == config.UiItem.CurrentLanguage)
             ?? Global.LanguageOptions[2];
-        chkEnableHard.IsChecked = V2FlashLSetupDefaults.InitialHardKillSwitch(
-            config.V2FlashLItem.HardKillSwitchIntroShown == true, config.V2FlashLItem.KillSwitchHard);
+        chkEnableHard.IsChecked = V2FluxSetupDefaults.InitialHardKillSwitch(
+            config.V2FluxItem.HardKillSwitchIntroShown == true, config.V2FluxItem.KillSwitchHard);
         RenderDocumentation();
         ShowStep();
         Closing += (_, e) => { if (_saving) e.Cancel = true; };
@@ -35,7 +35,7 @@ public partial class FirstRunLanguageWindow : Window
 
     private void RenderDocumentation()
     {
-        V2FlashLDocRenderer.Render(docPage, V2FlashLDocs.SubscriptionBody);
+        V2FluxDocRenderer.Render(docPage, V2FluxDocs.SubscriptionBody);
     }
 
     private void ShowStep()
@@ -45,7 +45,7 @@ public partial class FirstRunLanguageWindow : Window
         hardChoicePanel.IsVisible = _step == 1;
         docPage.IsVisible = _step == 2;
         txtStep.Text = $"Шаг {_step + 1} из 3";
-        txtTitle.Text = _step switch { 0 => "Язык / Language", 1 => "Hard Kill Switch", _ => V2FlashLDocs.SubscriptionTitle };
+        txtTitle.Text = _step switch { 0 => "Язык / Language", 1 => "Hard Kill Switch", _ => V2FluxDocs.SubscriptionTitle };
         btnBack.IsVisible = _step > 0;
         btnContinue.Content = _step == 2 ? "Начать" : "Продолжить";
         txtError.Text = string.Empty;
@@ -60,9 +60,9 @@ public partial class FirstRunLanguageWindow : Window
         txtError.Text = string.Empty;
         var config = ConfigTextHandler.Config;
         var oldLanguage = config.UiItem.CurrentLanguage;
-        var oldHard = config.V2FlashLItem.KillSwitchHard;
-        var oldIntro = config.V2FlashLItem.HardKillSwitchIntroShown;
-        var oldOnboarding = config.V2FlashLItem.OnboardingShown;
+        var oldHard = config.V2FluxItem.KillSwitchHard;
+        var oldIntro = config.V2FluxItem.HardKillSwitchIntroShown;
+        var oldOnboarding = config.V2FluxItem.OnboardingShown;
         var saved = false;
         try
         {
@@ -74,10 +74,10 @@ public partial class FirstRunLanguageWindow : Window
             }
             else if (_step == 1)
             {
-                config.V2FlashLItem.KillSwitchHard = chkEnableHard.IsChecked == true;
-                config.V2FlashLItem.HardKillSwitchIntroShown = true;
+                config.V2FluxItem.KillSwitchHard = chkEnableHard.IsChecked == true;
+                config.V2FluxItem.HardKillSwitchIntroShown = true;
             }
-            else config.V2FlashLItem.OnboardingShown = true;
+            else config.V2FluxItem.OnboardingShown = true;
 
             if (await ConfigTextHandler.SaveConfig() != 0)
             {
@@ -90,8 +90,8 @@ public partial class FirstRunLanguageWindow : Window
                 Thread.CurrentThread.CurrentUICulture = new CultureInfo(config.UiItem.CurrentLanguage);
                 (Application.Current as App)?.RefreshTrayMenu();
             }
-            if (_step == 1 && chkEnableHard.IsChecked != true && V2FlashLHost.Current.IsHardKillSwitchArmed)
-                await V2FlashLHost.Current.DisarmHardKillSwitchAsync();
+            if (_step == 1 && chkEnableHard.IsChecked != true && V2FluxHost.Current.IsHardKillSwitchArmed)
+                await V2FluxHost.Current.DisarmHardKillSwitchAsync();
             if (_step == 2) { Completed = true; _saving = false; Close(); }
             else { _step++; ShowStep(); }
         }
@@ -104,9 +104,9 @@ public partial class FirstRunLanguageWindow : Window
             if (!saved)
             {
                 config.UiItem.CurrentLanguage = oldLanguage;
-                config.V2FlashLItem.KillSwitchHard = oldHard;
-                config.V2FlashLItem.HardKillSwitchIntroShown = oldIntro;
-                config.V2FlashLItem.OnboardingShown = oldOnboarding;
+                config.V2FluxItem.KillSwitchHard = oldHard;
+                config.V2FluxItem.HardKillSwitchIntroShown = oldIntro;
+                config.V2FluxItem.OnboardingShown = oldOnboarding;
             }
             _saving = false;
             btnContinue.IsEnabled = btnBack.IsEnabled = true;

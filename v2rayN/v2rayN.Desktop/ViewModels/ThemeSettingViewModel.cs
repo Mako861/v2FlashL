@@ -77,7 +77,7 @@ public partial class ThemeSettingViewModel : MyReactiveObject
 
     private void ModifyTheme()
     {
-        V2FlashLTheme.Apply(CurrentTheme);
+        V2FluxTheme.Apply(CurrentTheme);
     }
 
     private void ModifyFontSize()

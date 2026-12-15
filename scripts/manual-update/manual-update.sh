@@ -6,7 +6,7 @@
 # Usage:
 #   scripts/manual-update/manual-update.sh \
 #       --zip ~/Downloads/v2Flux-linux-64.zip \
-#       --install ~/v2FlashL \
+#       --install ~/v2Flux \
 #       --sums ~/Downloads/SHA256SUMS.txt
 #
 # Linux only. Windows users use manual-update.ps1.
@@ -82,7 +82,7 @@ if [[ -n "$SUMS" ]]; then
 fi
 printf 'SHA-256 ZIP: %s (совпал)\n' "$actual_sha"
 
-stage="$(mktemp -d "${TMPDIR:-/tmp}/v2flashl-stage.XXXXXX")"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/v2flux-stage.XXXXXX")"
 rollback=""
 cleanup() {
     rm -rf "$stage"
@@ -131,13 +131,13 @@ done
 printf 'Файлов к установке: %d (пропущено защищённых/пользовательских: %d)\n' \
     "${#plan[@]}" "$(( ${#files[@]} - ${#plan[@]} ))"
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    printf 'DRY RUN: изменения не вносились. Backup был бы создан в %s\n' "${BACKUP_DIR:-$INSTALL/../v2flashl-backup-<timestamp>}"
+    printf 'DRY RUN: изменения не вносились. Backup был бы создан в %s\n' "${BACKUP_DIR:-$INSTALL/../v2flux-backup-<timestamp>}"
     exit 0
 fi
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
 if [[ -z "$BACKUP_DIR" ]]; then
-    BACKUP_DIR="$INSTALL/../v2flashl-backup-$timestamp"
+    BACKUP_DIR="$INSTALL/../v2flux-backup-$timestamp"
 fi
 mkdir -p "$BACKUP_DIR"
 for rel in guiConfigs binConfigs guiNConfig.json guiNDB.db; do
@@ -149,7 +149,7 @@ done
 printf 'Резервная копия данных: %s\n' "$BACKUP_DIR"
 
 # Save every file that will be overwritten so a failed copy can be undone.
-rollback="$(mktemp -d "${TMPDIR:-/tmp}/v2flashl-rollback.XXXXXX")"
+rollback="$(mktemp -d "${TMPDIR:-/tmp}/v2flux-rollback.XXXXXX")"
 restore_rollback() {
     local rel
     for rel in "${plan[@]}"; do
