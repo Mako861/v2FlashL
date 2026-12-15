@@ -438,24 +438,54 @@ public partial class V2FluxUserRulesWindow : Window
             var yaml = _globalRules
                 ? (host as V2FluxHostImpl)?.BuildPreviewMihomoConfig(userRulesText: null, globalRulesText: text)
                 : host.BuildPreviewMihomoConfig(text);
+            var beforeStart = false;
             if (yaml is null)
             {
-                NoticeManager.Instance.SendMessageEx("Активный v2Flux-профиль ещё не запущен. Активируйте профиль, нажмите Reload и повторите.");
-                return;
+                // No running plan yet: build the preview for the active managed
+                // profile from its source, without creating a plan or binding ports.
+                var activeProfile = await ConfigTextHandler.GetDefaultServer();
+                if (activeProfile is null)
+                {
+                    NoticeManager.Instance.SendMessageEx("Нет активного профиля. Активируйте v2Flux-профиль и повторите.");
+                    return;
+                }
+                if (!host.IsV2Flux(activeProfile))
+                {
+                    NoticeManager.Instance.SendMessageEx("Активный профиль не является v2Flux managed-профилем. Предпросмотр Mihomo доступен только для v2Flux-профилей.");
+                    return;
+                }
+                yaml = host.BuildPreviewMihomoConfig(
+                    activeProfile,
+                    userRulesText: _globalRules ? null : text,
+                    globalRulesText: _globalRules ? text : null);
+                if (yaml is null)
+                {
+                    NoticeManager.Instance.SendMessageEx("Не удалось построить предпросмотр: источник активного v2Flux-профиля не найден или не читается.");
+                    return;
+                }
+                beforeStart = true;
             }
             var previewTitle = _globalRules
                 ? "Предпросмотр: правила перед Global"
                 : "Предпросмотр Mihomo-конфига";
-            var subtitle = "Текущий работающий план + правила редактора. Это предпросмотр: изменения ещё не применены — нажмите «Сохранить».";
+            var subtitle = beforeStart
+                ? "Предпросмотр до запуска активного v2Flux-профиля: порты и креды (bridge/protect/controller) — заглушки и будут назначены при старте; секреты скрыты. Изменения ещё не применены — нажмите «Сохранить»."
+                : "Текущий работающий план + правила редактора. Это предпросмотр: изменения ещё не применены — нажмите «Сохранить».";
+            var previewNotes = new List<string>
+            {
+                "Правила из Xray routing уже перенесены в Mihomo; счётчики и причины пропусков — в начале YAML.",
+                "Секреты (пароли, ключи, controller secret) в показе скрыты.",
+            };
+            if (beforeStart)
+            {
+                previewNotes.Add("Профиль ещё не запущен: YAML собран из источника активного managed-профиля; план, архив и рабочие файлы не изменялись.");
+            }
             await V2FluxConfigDialogs.ShowPreviewAsync(
                 this,
                 previewTitle,
                 yaml,
                 subtitle,
-                [
-                    "Правила из Xray routing уже перенесены в Mihomo; счётчики и причины пропусков — в начале YAML.",
-                    "Секреты (пароли, ключи, controller secret) в показе скрыты."
-                ],
+                previewNotes,
                 V2FluxCodeKind.Yaml);
         }
         catch (Exception ex)

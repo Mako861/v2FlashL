@@ -58,6 +58,23 @@
                 HorizontalAlignment="Left" />
         </WrapPanel>
 
+        <Border
+            x:Name="brdControllerError"
+            Margin="4,0,4,4"
+            Padding="8,6"
+            Background="{DynamicResource SemiColorDangerLight}"
+            BorderBrush="{DynamicResource SemiColorDanger}"
+            BorderThickness="1"
+            CornerRadius="4"
+            DockPanel.Dock="Top"
+            IsVisible="{Binding ControllerError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock
+                x:Name="txtControllerError"
+                Foreground="{DynamicResource SemiColorDanger}"
+                Text="{Binding ControllerError}"
+                TextWrapping="Wrap" />
+        </Border>
+
         <!--  Full selected rule/chain/process; the table cell may ellipsize long rules  -->
         <Border
             Margin="0,4,0,0"

@@ -97,6 +97,9 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 
     [Reactive] public partial bool AutoRefresh { get; set; }
 
+    /// <summary>User-facing controller error; empty when the last refresh succeeded.</summary>
+    [Reactive] public partial string ControllerError { get; set; } = string.Empty;
+
     private void DoSortingSelected()
     {
         if (SortingSelected != _config.ClashUIItem.ProxiesSorting)
@@ -163,27 +166,72 @@ public partial class ClashProxiesViewModel : MyReactiveObject
         {
             return;
         }
-        await ClashApiManager.Instance.UpdateClashMode(mode);
+        var ret = await ClashApiManager.Instance.UpdateClashMode(mode);
+        if (!ret.Success)
+        {
+            var message = ret.Msg ?? ResUI.OperationFailed;
+            RxSchedulers.MainThreadScheduler.Schedule(() => ControllerError = message);
+            NoticeManager.Instance.Enqueue(message);
+            return;
+        }
+        RxSchedulers.MainThreadScheduler.Schedule(() => ControllerError = string.Empty);
     }
 
     private async Task UpdateModeVisibilityAsync()
     {
-        var profile = await ConfigTextHandler.GetDefaultServer();
-        var show = profile?.PreSocksPort != V2FluxConstants.PreSocksSentinel;
-        RxSchedulers.MainThreadScheduler.Schedule(() => BlShowRuleMode = show);
+        try
+        {
+            var profile = await ConfigTextHandler.GetDefaultServer();
+            var show = profile?.PreSocksPort != V2FluxConstants.PreSocksSentinel;
+            RxSchedulers.MainThreadScheduler.Schedule(() => BlShowRuleMode = show);
+        }
+        catch (Exception ex)
+        {
+            // Mode visibility is cosmetic; a missing profile DB must not prevent
+            // the controller panel from reporting its own state.
+            Logging.SaveLog("UpdateModeVisibilityAsync", ex);
+        }
     }
 
     private async Task GetClashProxies()
     {
         await UpdateModeVisibilityAsync();
-        var ret = await ClashApiManager.Instance.GetProxies();
-        if (ret?.IsEmpty() != false)
+        var ret = await ClashApiManager.Instance.GetProxiesResult();
+        if (!ret.Success)
         {
+            _clashItem = new();
+            var error = ret.Msg ?? "Mihomo controller недоступен";
+            RxSchedulers.MainThreadScheduler.Schedule(() =>
+            {
+                ControllerError = error;
+                ProxyGroups.ReplaceRange([]);
+                ProxyDetails.ReplaceRange([]);
+                SelectedGroup = null;
+                SelectedDetail = null;
+            });
             return;
         }
-        _clashItem = ret;
 
-        RxSchedulers.MainThreadScheduler.Schedule(() => _ = RefreshProxyGroups());
+        var item = ret.Data as ClashItem;
+        _clashItem = item ?? new ClashItem();
+        if (_clashItem.IsEmpty())
+        {
+            RxSchedulers.MainThreadScheduler.Schedule(() =>
+            {
+                ControllerError = string.Empty;
+                ProxyGroups.ReplaceRange([]);
+                ProxyDetails.ReplaceRange([]);
+                SelectedGroup = null;
+                SelectedDetail = null;
+            });
+            return;
+        }
+
+        RxSchedulers.MainThreadScheduler.Schedule(() =>
+        {
+            ControllerError = string.Empty;
+            _ = RefreshProxyGroups();
+        });
     }
 
     public async Task RefreshProxyGroups()
@@ -324,20 +372,12 @@ public partial class ClashProxiesViewModel : MyReactiveObject
 
     public async Task SetActiveProxy()
     {
-        if (SelectedGroup.Name.IsNullOrEmpty())
-        {
-            return;
-        }
-        if (SelectedDetail.Name.IsNullOrEmpty())
-        {
-            return;
-        }
-        var groupName = SelectedGroup.Name;
+        var groupName = SelectedGroup?.Name;
+        var nodeName = SelectedDetail?.Name;
         if (groupName.IsNullOrEmpty())
         {
             return;
         }
-        var nodeName = SelectedDetail.Name;
         if (nodeName.IsNullOrEmpty())
         {
             return;
@@ -349,9 +389,17 @@ public partial class ClashProxiesViewModel : MyReactiveObject
             return;
         }
 
-        await ClashApiManager.Instance.SetActiveProxy(groupName, nodeName);
-        await GetClashProxies();
+        var ret = await ClashApiManager.Instance.SetActiveProxy(groupName, nodeName);
+        if (!ret.Success)
+        {
+            var message = ret.Msg ?? ResUI.OperationFailed;
+            RxSchedulers.MainThreadScheduler.Schedule(() => ControllerError = message);
+            NoticeManager.Instance.Enqueue(message);
+            return;
+        }
+
         NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
+        await GetClashProxies();
     }
 
     private async Task GetClashModes()

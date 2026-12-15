@@ -171,6 +171,9 @@ public static class ConfigTextHandler
                 config.UiItem.CurrentTheme = nameof(ETheme.V2Flux);
             }
         }
+        // The custom theme member was renamed with the rebrand; map any stale or
+        // unknown persisted value to a current theme and canonicalize its casing.
+        config.UiItem.CurrentTheme = ThemeMigration.Normalize(config.UiItem.CurrentTheme);
         if (!config.V2FluxItem.DoubleClickDefaultApplied)
         {
             config.V2FluxItem.DoubleClickDefaultApplied = true;

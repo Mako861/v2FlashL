@@ -698,21 +698,31 @@ public partial class MainWindowViewModel : MyReactiveObject
             }
 
             var managedProfile = profileItem.PreSocksPort == V2FluxConstants.PreSocksSentinel;
-            if (managedProfile && isStartup)
+            if (isStartup)
             {
-                // TUN is intentionally off at startup. Do not auto-start a
-                // managed profile and do not show a misleading configuration
-                // error; the user starts it explicitly.
-                NoticeManager.Instance.SendMessageEx("TUN выключен. Запустите v2Flux-профиль или включите TUN.");
-                return;
-            }
-            if (managedProfile && !_config.TunModeItem.EnableTun)
-            {
-                await StatusBarViewModel.Instance.EnsureTunPrivilegesAsync(false);
-                if (!_config.TunModeItem.EnableTun)
+                // The TUN switch remembers its last position. OFF at launch
+                // means OFF: no auto-start, no privilege prompt, no cores.
+                if (!TunStartupPolicy.ShouldAutoStart(_config.TunModeItem.EnableTun, profileItem != null))
                 {
+                    Logging.SaveLog("Reload: startup with TUN OFF; profile is not auto-started");
                     return;
                 }
+                // ON at launch: restore TUN and the selected profile. This may
+                // request UAC/sudo; if that is cancelled, keep the saved ON
+                // position pending and do not start a half-configured tunnel.
+                if (!await StatusBarViewModel.Instance.EnsureStartupTunPrivilegesAsync())
+                {
+                    Logging.SaveLog("Reload: startup with TUN ON but privileges are unavailable; profile is not started");
+                    return;
+                }
+            }
+            else if (managedProfile && TunStartupPolicy.ShouldBlockReload(_config.TunModeItem.EnableTun, managedProfile, isStartup))
+            {
+                // Settings/rules/F5/subscription reloads must never silently
+                // flip TUN ON. Only the switch or an explicit profile
+                // activation enables TUN for a managed profile.
+                NoticeManager.Instance.SendMessageEx("TUN выключен. Включите переключатель TUN, чтобы запустить v2Flux-профиль.");
+                return;
             }
 
             var allResult = await CoreConfigContextBuilder.BuildAll(_config, profileItem);

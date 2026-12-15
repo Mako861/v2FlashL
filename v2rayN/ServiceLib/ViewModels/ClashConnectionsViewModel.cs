@@ -55,6 +55,9 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
     /// <summary>Global filter: matches host, rule/chain and process path.</summary>
     [Reactive] public partial string HostFilter { get; set; }
 
+    /// <summary>User-facing controller error; empty when the last refresh succeeded.</summary>
+    [Reactive] public partial string ControllerError { get; set; } = string.Empty;
+
     private List<ConnectionItem>? _lastConnections;
     private readonly Dictionary<string, (ulong Upload, ulong Download, DateTime At)> _speedSamples = [];
 
@@ -62,16 +65,27 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
 
     private async Task GetClashConnections()
     {
-        var ret = await ClashApiManager.Instance.GetConnections();
-        if (ret == null)
+        var ret = await ClashApiManager.Instance.GetConnectionsResult();
+        if (!ret.Success)
         {
+            _lastConnections = null;
+            var error = ret.Msg ?? "Mihomo controller недоступен";
+            RxSchedulers.MainThreadScheduler.Schedule(() =>
+            {
+                _speedSamples.Clear();
+                ControllerError = error;
+                ConnectionItems.ReplaceRange([]);
+                SelectedSource = null;
+            });
             return;
         }
 
-        _lastConnections = ret?.connections;
+        var connections = (ret.Data as ClashConnections)?.connections;
+        _lastConnections = connections;
         RxSchedulers.MainThreadScheduler.Schedule(() =>
         {
-            _ = RefreshConnections(ret?.connections);
+            ControllerError = string.Empty;
+            _ = RefreshConnections(connections);
         });
     }
 
@@ -233,7 +247,19 @@ public partial class ClashConnectionsViewModel : MyReactiveObject
             }
             id = item.Id;
         }
-        await ClashApiManager.Instance.CloseConnection(id);
+        var ret = await ClashApiManager.Instance.CloseConnection(id);
+        if (!ret.Success)
+        {
+            var message = ret.Msg ?? ResUI.OperationFailed;
+            // Refresh what the controller still reports, then keep the failed
+            // action visible even if the refresh itself succeeded.
+            await GetClashConnections();
+            RxSchedulers.MainThreadScheduler.Schedule(() => ControllerError = message);
+            NoticeManager.Instance.Enqueue(message);
+            return;
+        }
+
+        NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
         await GetClashConnections();
     }
 

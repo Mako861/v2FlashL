@@ -161,10 +161,14 @@ public sealed class AppManager
         AppEvents.ShutdownRequested.Publish(byUser);
     }
 
-    public async Task RebootAsAdmin()
+    public async Task<bool> RebootAsAdmin()
     {
-        ProcUtils.RebootAsAdmin();
-        await AppManager.Instance.AppExitAsync(true);
+        var started = ProcUtils.RebootAsAdmin();
+        if (started)
+        {
+            await AppManager.Instance.AppExitAsync(true);
+        }
+        return started;
     }
 
     #endregion App

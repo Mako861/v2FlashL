@@ -99,6 +99,16 @@ public interface IV2FluxHost
     string? BuildPreviewMihomoConfig(string? userRulesText);
 
     /// <summary>
+    /// Returns a pre-start preview of the Mihomo configuration for the supplied
+    /// managed profile. The source is converted in memory without creating a
+    /// plan, binding ports, writing archive/runtime files or touching a running
+    /// pair; ports and bridge/protect/controller credentials are placeholders
+    /// and secrets are masked. Null for non-managed profiles, missing or
+    /// unreadable sources, and conversion failures.
+    /// </summary>
+    string? BuildPreviewMihomoConfig(ProfileItem node, string? userRulesText = null, string? globalRulesText = null);
+
+    /// <summary>
     /// Snapshot of the Mihomo configuration currently loaded by the running
     /// managed pair (including the last successful hot-reload). Null when no
     /// managed pair is running. Secrets are masked.

@@ -28,7 +28,11 @@ internal class UpgradeApp
             return;
         }
 
-        TerminateRunningApp();
+        if (!TerminateRunningApp())
+        {
+            Console.WriteLine("Update was not applied: close v2rayN manually and retry the update.");
+            return;
+        }
 
         Console.WriteLine(Resx.Resource.StartUnzipping);
 
@@ -40,9 +44,6 @@ internal class UpgradeApp
             ApplyStaged(staged, backup);
             CleanupDirectory(staging);
             CleanupDirectory(backup);
-            Console.WriteLine(Resx.Resource.Restartv2rayN);
-            Utils.Waiting(2);
-            StartApp();
         }
         catch (Exception ex)
         {
@@ -53,31 +54,129 @@ internal class UpgradeApp
             CleanupDirectory(staging);
             Console.WriteLine("Update was rolled back; starting the previous version.");
             Utils.Waiting(1);
-            StartApp();
+            StartAppSafely("previous version");
+            return;
         }
+
+        // Start only after the transaction has completed. A failure to launch
+        // must not trigger Rollback(backup): the backup was already cleaned and
+        // the new files are installed.
+        Console.WriteLine(Resx.Resource.Restartv2rayN);
+        Utils.Waiting(2);
+        StartAppSafely("updated version");
     }
 
-    private static void TerminateRunningApp()
+    private static void StartAppSafely(string version)
     {
-        Console.WriteLine(Resx.Resource.TryTerminateProcess);
         try
         {
-            var existing = Process.GetProcessesByName(Utils.V2rayN);
-            foreach (var pp in existing)
-            {
-                var path = pp.MainModule?.FileName ?? "";
-                if (path.StartsWith(Utils.GetPath(Utils.V2rayN)))
-                {
-                    pp.Kill();
-                    pp.WaitForExit(3000);
-                }
-            }
+            StartApp();
         }
         catch (Exception ex)
         {
-            // Access may be denied without admin rights.
-            Console.WriteLine(Resx.Resource.FailedTerminateProcess + ex.Message);
+            Console.WriteLine($"Files are installed, but starting the {version} failed: {ex.Message}");
+            Console.WriteLine("Start v2rayN manually from the installation directory.");
         }
+    }
+
+    private static List<int> RunningAppPids(string installDir, StringComparison comparison)
+    {
+        var result = new List<int>();
+        foreach (var pp in Process.GetProcessesByName(Utils.V2rayN))
+        {
+            try
+            {
+                var path = pp.MainModule?.FileName ?? "";
+                if (path.Length > 0 && Path.GetFullPath(path).StartsWith(installDir, comparison))
+                {
+                    result.Add(pp.Id);
+                }
+            }
+            catch
+            {
+                // Access may be denied without admin rights.
+            }
+            finally
+            {
+                pp.Dispose();
+            }
+        }
+        return result;
+    }
+
+    private static bool TerminateRunningApp()
+    {
+        Console.WriteLine(Resx.Resource.TryTerminateProcess);
+        var installDir = Path.GetFullPath(Utils.StartupPath())
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var comparison = Utils.GetPathComparison();
+
+        foreach (var pp in Process.GetProcessesByName(Utils.V2rayN))
+        {
+            try
+            {
+                var path = pp.MainModule?.FileName ?? "";
+                // Windows paths are case-insensitive; a case-sensitive prefix
+                // check can miss the running app and leave a locked binary.
+                if (path.Length == 0
+                    || !Path.GetFullPath(path).StartsWith(installDir, comparison))
+                {
+                    continue;
+                }
+                pp.Kill();
+                pp.WaitForExit(5000);
+                Console.WriteLine($"Terminated running {Utils.V2rayN} (pid {pp.Id})");
+            }
+            catch (Exception ex)
+            {
+                // Access may be denied without admin rights; keep trying the
+                // remaining processes (a single failure must not skip them).
+                Console.WriteLine(Resx.Resource.FailedTerminateProcess + ex.Message);
+            }
+            finally
+            {
+                pp.Dispose();
+            }
+        }
+
+        // Wait until every process from this installation is really gone:
+        // replacing a locked v2rayN.exe/exe-adjacent DLL would fail mid-apply.
+        var deadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < deadline)
+        {
+            var remaining = RunningAppPids(installDir, comparison);
+            if (remaining.Count == 0)
+            {
+                Thread.Sleep(500);
+                return true;
+            }
+            foreach (var pid in remaining)
+            {
+                try
+                {
+                    using var proc = Process.GetProcessById(pid);
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill();
+                        proc.WaitForExit(2000);
+                    }
+                }
+                catch
+                {
+                    // Process already exited or access denied.
+                }
+            }
+            Thread.Sleep(300);
+        }
+
+        var stillRunning = RunningAppPids(installDir, comparison);
+        if (stillRunning.Count > 0)
+        {
+            Console.WriteLine($"v2rayN is still running (pid {string.Join(", ", stillRunning)}); update cancelled. Close it manually and retry.");
+            return false;
+        }
+        Thread.Sleep(500);
+        return true;
     }
 
     /// <summary>
@@ -156,12 +255,26 @@ internal class UpgradeApp
     {
         var pathComparison = Utils.GetPathComparison();
         var applied = new List<StagedFile>();
+        var skipped = new HashSet<StagedFile>();
+        var selfPath = Path.GetFullPath(Utils.GetExePath());
         Directory.CreateDirectory(backupRoot);
 
         try
         {
             foreach (var file in staged)
             {
+                // Never move the running updater to a backup on another volume:
+                // on Windows that is copy + delete, and deleting a running .exe
+                // fails, which used to roll back the whole upgrade. A release
+                // ships the updater as AmazTool.next; if an old-style archive
+                // still targets our own path, keep the running updater.
+                if (string.Equals(Path.GetFullPath(file.TargetPath), selfPath, pathComparison))
+                {
+                    Console.WriteLine($"Kept running updater: {file.RelativePath}");
+                    skipped.Add(file);
+                    continue;
+                }
+
                 // Keep user-provided binaries in bin/ that already exist.
                 if (file.RelativePath.StartsWith("bin/", pathComparison) && File.Exists(file.TargetPath))
                 {
@@ -183,9 +296,11 @@ internal class UpgradeApp
             }
 
             // Files under bin/ that already existed are intentionally kept; they
-            // remain in staging and are removed with it. Nothing else may remain.
+            // remain in staging and are removed with it. The running updater is
+            // intentionally skipped. Nothing else may remain.
             var notInstalled = staged.Count(file =>
-                File.Exists(file.SourcePath)
+                !skipped.Contains(file)
+                && File.Exists(file.SourcePath)
                 && !(file.RelativePath.StartsWith("bin/", pathComparison) && File.Exists(file.TargetPath)));
             if (notInstalled > 0)
             {

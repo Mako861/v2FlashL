@@ -1,5 +1,6 @@
 using Avalonia.Media;
 using ServiceLib.Enums;
+using ServiceLib.V2Flux;
 
 namespace v2rayN.Desktop.Common;
 
@@ -12,7 +13,7 @@ public static class V2FluxTheme
     private static readonly ThemeVariant Variant = new(nameof(ETheme.V2Flux), ThemeVariant.Dark);
 
     public static bool IsSelected(string? theme)
-        => string.Equals(theme, nameof(ETheme.V2Flux), StringComparison.OrdinalIgnoreCase);
+        => string.Equals(ThemeMigration.Normalize(theme), nameof(ETheme.V2Flux), StringComparison.Ordinal);
 
     public static void Apply(string? theme)
     {
@@ -22,7 +23,10 @@ public static class V2FluxTheme
             return;
         }
 
-        if (IsSelected(theme))
+        // Config load already normalizes stored themes; this keeps an unknown or
+        // stale runtime value on the custom variant instead of the system default.
+        var normalized = ThemeMigration.Normalize(theme);
+        if (IsSelected(normalized))
         {
             if (!app.Resources.ThemeDictionaries.ContainsKey(Variant))
             {
@@ -32,7 +36,7 @@ public static class V2FluxTheme
             return;
         }
 
-        app.RequestedThemeVariant = theme switch
+        app.RequestedThemeVariant = normalized switch
         {
             nameof(ETheme.Dark) => ThemeVariant.Dark,
             nameof(ETheme.Aquatic) => Semi.Avalonia.SemiTheme.Aquatic,

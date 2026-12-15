@@ -28,6 +28,10 @@ public sealed class V2FluxHostImpl : IV2FluxHost
 {
     private const int DefaultBridgePort = 2080;
     private const int DefaultProtectPort = 2081;
+    // Pre-start preview placeholders (bridge/protect reuse Default*Port). They
+    // are never bound, probed or stored; they only keep the generated YAML
+    // syntactically valid, and the preview header marks them as placeholders.
+    private const int PreviewControllerPort = 9090;
     private const string PreIdPrefix = "v2fl-pre-";
     private const string TunDeviceName = "v2flux_tun";
     private static readonly GuardState SharedGuard = new(EgressGuardFactory.Create());
@@ -589,25 +593,16 @@ public sealed class V2FluxHostImpl : IV2FluxHost
                 state.Plan.ProtectPort,
                 key,
                 item.SourceHash));
-            // Xray's JSON decoder accepts case-insensitive property aliases; read
-            // routing/inbounds/domainStrategy/script through a case-insensitive
-            // lookup so `Rules`/`DomainStrategy`/`Inbounds`/`Tag` cannot silently
-            // turn a live rule into a "dead" informational skip.
-            var routing = PropertyIgnoreCase(item.Source, "routing") as JsonObject;
-            var routingRules = PropertyIgnoreCase(routing, "rules") as JsonArray ?? new JsonArray();
             state.Plan = adapted.Plan;
-            state.Converted = XrayRuleConverter.Convert(routingRules, state.Plan.MainTag,
-                MihomoConfigGenerator.ProxyName, adapted.OutboundProtocols, item.UserRulesMarker,
-                sourceInboundTags: CollectSourceInboundTags(item.Source),
-                domainStrategy: JsonSupport.StrictString(PropertyIgnoreCase(routing, "domainStrategy")),
-                routingScriptPresent: HasRoutingScript(routing));
+            var (converted, serverDomains) = ConvertRouting(item.Source, item, adapted.Plan, adapted.OutboundProtocols);
+            state.Converted = converted;
             var warningCount = adapted.Warnings.Count + item.Warnings.Count;
             if (warningCount > 0) Logging.SaveLog($"v2Flux adaptation warnings: {warningCount}");
             if (state.Converted.Report.Incomplete)
             {
                 Logging.SaveLog($"v2Flux routing conversion incomplete: skipped={state.Converted.Report.Skipped.Count}");
             }
-            state.ServerDomainsOrIps = CollectServerDomainsOrIps(item.Source);
+            state.ServerDomainsOrIps = serverDomains;
             state.IsAdapted = true;
             var json = adapted.Config.ToJsonString();
             state.AdaptedXrayJson = json;
@@ -620,6 +615,28 @@ public sealed class V2FluxHostImpl : IV2FluxHost
             LogFailure(nameof(GenerateAdaptedXrayConfig), ex);
             return Failure("Failed to generate v2Flux Xray configuration.");
         }
+    }
+
+    /// <summary>
+    /// Converts the source routing rules and server domains exactly like the
+    /// running plan does, without reading or writing any plan state. Shared by
+    /// adaptation and the pre-start preview so both stay semantically identical.
+    /// </summary>
+    private static (ConvertedRules Converted, List<string> ServerDomains) ConvertRouting(
+        JsonObject source, XrayPayloadItem item, BridgePlan plan, IReadOnlyDictionary<string, string> outboundProtocols)
+    {
+        // Xray's JSON decoder accepts case-insensitive property aliases; read
+        // routing/inbounds/domainStrategy/script through a case-insensitive
+        // lookup so `Rules`/`DomainStrategy`/`Inbounds`/`Tag` cannot silently
+        // turn a live rule into a "dead" informational skip.
+        var routing = PropertyIgnoreCase(source, "routing") as JsonObject;
+        var routingRules = PropertyIgnoreCase(routing, "rules") as JsonArray ?? new JsonArray();
+        var converted = XrayRuleConverter.Convert(routingRules, plan.MainTag,
+            MihomoConfigGenerator.ProxyName, outboundProtocols, item.UserRulesMarker,
+            sourceInboundTags: CollectSourceInboundTags(source),
+            domainStrategy: JsonSupport.StrictString(PropertyIgnoreCase(routing, "domainStrategy")),
+            routingScriptPresent: HasRoutingScript(routing));
+        return (converted, CollectServerDomainsOrIps(source));
     }
 
     public RetResult GenerateMihomoConfig(CoreConfigContext preContext, string fileName)
@@ -823,6 +840,52 @@ public sealed class V2FluxHostImpl : IV2FluxHost
     public string? BuildPreviewMihomoConfig(string? userRulesText)
         => BuildPreviewMihomoConfig(userRulesText, globalRulesText: null);
 
+    /// <summary>
+    /// Pre-start preview for the supplied managed profile. The source is read
+    /// and converted in memory only: PlanStore, archive, runtime files, ports
+    /// and the running pair are never touched. Ports and bridge/protect/
+    /// controller credentials are placeholders (the YAML header says so) and
+    /// all secrets are masked before returning.
+    /// </summary>
+    public string? BuildPreviewMihomoConfig(ProfileItem node, string? userRulesText = null, string? globalRulesText = null)
+    {
+        try
+        {
+            if (node is null || !IsV2Flux(node) || string.IsNullOrWhiteSpace(node.Address))
+            {
+                return null;
+            }
+            var sourcePath = ResolveSourcePath(node.Address);
+            if (!File.Exists(sourcePath))
+            {
+                return null;
+            }
+            var item = XrayPayloadParser.Parse(File.ReadAllText(sourcePath)).FirstOrDefault();
+            if (item is null)
+            {
+                return null;
+            }
+
+            var (bridgePort, protectPort, controllerPort) = ResolvePreviewPorts();
+            var adapted = XrayConfigAdapter.Adapt(item.Source, new AdapterOptions(
+                bridgePort,
+                "preview-" + Guid.NewGuid().ToString("N"),
+                Guid.NewGuid().ToString("N"),
+                protectPort,
+                RandomNumberGenerator.GetBytes(16),
+                item.SourceHash));
+            var (converted, serverDomains) = ConvertRouting(item.Source, item, adapted.Plan, adapted.OutboundProtocols);
+            var profileName = string.IsNullOrWhiteSpace(node.Remarks) ? item.Remarks : node.Remarks;
+            return BuildPreviewConfig(adapted.Plan, converted, serverDomains, profileName,
+                beforeStart: true, controllerPort, NewControllerSecret(), Config, userRulesText, globalRulesText);
+        }
+        catch (Exception ex)
+        {
+            LogFailure(nameof(BuildPreviewMihomoConfig), ex);
+            return null;
+        }
+    }
+
     public string? BuildPreviewMihomoConfig(string? userRulesText, string? globalRulesText)
     {
         lock (_planStore.SyncRoot)
@@ -833,40 +896,9 @@ public sealed class V2FluxHostImpl : IV2FluxHost
                 {
                     return null;
                 }
-
-                var app = Config;
-                var tun = BuildTunSettings(app.TunModeItem);
-                var xrayProcessPath = ResolveXrayProcessPath();
-                // A Global editor preview shows the Global mode even if Rule is currently active.
-                var mode = globalRulesText is not null || string.Equals(app.V2FluxItem?.RoutingMode, "global", StringComparison.OrdinalIgnoreCase)
-                    ? MihomoMode.Global
-                    : MihomoMode.Rule;
-                var rules = UserRuleTextParser.Parse(userRulesText ?? app.V2FluxItem?.UserRulesText, MihomoConfigGenerator.ProxyName);
-                var globalRules = UserRuleTextParser.Parse(globalRulesText ?? app.V2FluxItem?.GlobalRulesText, MihomoConfigGenerator.ProxyName);
-                var yaml = MihomoConfigGenerator.Generate(new MihomoGenerationInput(
-                    state.Plan,
-                    state.Converted,
-                    rules,
-                    mode,
-                    tun,
-                    state.ServerDomainsOrIps,
-                    state.ControllerPort,
-                    xrayProcessPath,
-                    state.ControllerSecret,
-                    GlobalUserRules: globalRules));
-                var headerLines = new List<string>
-                {
-                    "# v2Flux preview config: what will be applied (not the currently loaded config)",
-                    $"# mode: {mode}",
-                    BuildConversionHeader(state.Converted, mode.ToString()),
-                    $"# user-rules: {rules.Count(x => x.Enabled)}",
-                };
-                foreach (var skipped in state.Converted.Report.Skipped)
-                    headerLines.Add($"# skip: {CommentLine(skipped)}");
-                foreach (var warning in state.Converted.Report.Warnings)
-                    headerLines.Add($"# warning: {CommentLine(warning)}");
-                headerLines.Add(string.Empty);
-                return string.Join('\n', headerLines) + MaskSecrets(yaml);
+                return BuildPreviewConfig(state.Plan, state.Converted, state.ServerDomainsOrIps,
+                    state.ProfileName, beforeStart: false, state.ControllerPort, state.ControllerSecret,
+                    Config, userRulesText, globalRulesText);
             }
             catch (Exception ex)
             {
@@ -876,6 +908,93 @@ public sealed class V2FluxHostImpl : IV2FluxHost
         }
     }
 
+    private static MihomoMode ResolvePreviewMode(Config app, string? globalRulesText)
+        // A Global editor preview shows the Global mode even if Rule is currently active.
+        => globalRulesText is not null || string.Equals(app.V2FluxItem?.RoutingMode, "global", StringComparison.OrdinalIgnoreCase)
+            ? MihomoMode.Global
+            : MihomoMode.Rule;
+
+    /// <summary>
+    /// Chooses preview-only placeholder ports. Nothing is bound, probed or
+    /// stored; when a managed pair is running the placeholders are shifted so
+    /// the preview cannot be mistaken for the live configuration.
+    /// </summary>
+    private (int BridgePort, int ProtectPort, int ControllerPort) ResolvePreviewPorts()
+    {
+        var reserved = new HashSet<int>();
+        if (_planStore.TryGetRunning(out var running))
+        {
+            reserved.Add(running.Plan.BridgePort);
+            reserved.Add(running.Plan.ProtectPort);
+            if (running.ControllerPort > 0) reserved.Add(running.ControllerPort);
+        }
+        var bridge = DefaultBridgePort;
+        while (reserved.Contains(bridge)) bridge++;
+        var protect = DefaultProtectPort;
+        while (reserved.Contains(protect) || protect == bridge) protect++;
+        var controller = PreviewControllerPort;
+        while (reserved.Contains(controller) || controller == bridge || controller == protect) controller++;
+        return (bridge, protect, controller);
+    }
+
+    /// <summary>
+    /// Builds the preview document shared by the running and pre-start paths:
+    /// same mode/user/global-rule semantics and the same conversion notes. Only
+    /// the header differs so the pre-start preview clearly says that ports and
+    /// credentials are placeholders.
+    /// </summary>
+    private static string BuildPreviewConfig(
+        BridgePlan plan,
+        ConvertedRules converted,
+        IReadOnlyList<string> serverDomains,
+        string? profileName,
+        bool beforeStart,
+        int controllerPort,
+        string? controllerSecret,
+        Config app,
+        string? userRulesText,
+        string? globalRulesText)
+    {
+        var tun = BuildTunSettings(app.TunModeItem);
+        var xrayProcessPath = ResolveXrayProcessPath();
+        var mode = ResolvePreviewMode(app, globalRulesText);
+        var rules = UserRuleTextParser.Parse(userRulesText ?? app.V2FluxItem?.UserRulesText, MihomoConfigGenerator.ProxyName);
+        var globalRules = UserRuleTextParser.Parse(globalRulesText ?? app.V2FluxItem?.GlobalRulesText, MihomoConfigGenerator.ProxyName);
+        var yaml = MihomoConfigGenerator.Generate(new MihomoGenerationInput(
+            plan,
+            converted,
+            rules,
+            mode,
+            tun,
+            serverDomains,
+            controllerPort,
+            xrayProcessPath,
+            controllerSecret,
+            GlobalUserRules: globalRules));
+        var headerLines = new List<string>();
+        if (beforeStart)
+        {
+            headerLines.Add("# v2Flux preview config before start: the managed profile is not running yet");
+            headerLines.Add("# ports and bridge/protect/controller credentials below are placeholders and will be assigned at start");
+            if (!string.IsNullOrWhiteSpace(profileName))
+                headerLines.Add($"# profile: {CommentLine(profileName)}");
+            headerLines.Add($"# placeholder ports: bridge={plan.BridgePort}, protect={plan.ProtectPort}, controller={controllerPort}");
+            headerLines.Add("# secrets are masked below as '***'");
+        }
+        else
+        {
+            headerLines.Add("# v2Flux preview config: what will be applied (not the currently loaded config)");
+        }
+        headerLines.Add($"# mode: {mode}");
+        headerLines.Add(BuildConversionHeader(converted, mode.ToString()));
+        headerLines.Add($"# user-rules: {rules.Count(x => x.Enabled)}");
+        foreach (var skipped in converted.Report.Skipped)
+            headerLines.Add($"# skip: {CommentLine(skipped)}");
+        foreach (var warning in converted.Report.Warnings)
+            headerLines.Add($"# warning: {CommentLine(warning)}");
+        headerLines.Add(string.Empty);
+        return string.Join('\n', headerLines) + MaskSecrets(yaml);
+    }
 
 
     public LoadedCoreConfig? GetLoadedMihomoConfig()

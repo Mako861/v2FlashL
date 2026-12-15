@@ -200,6 +200,19 @@
                             HorizontalAlignment="Left" />
 
                         <TextBlock
+                            Grid.Row="14"
+                            Grid.Column="0"
+                            Margin="{StaticResource Margin4}"
+                            VerticalAlignment="Center"
+                            Text="Вести журнал приложения (guiLogs)" />
+                        <ToggleSwitch
+                            x:Name="togAppLog"
+                            Grid.Row="14"
+                            Grid.Column="1"
+                            Margin="{StaticResource Margin4}"
+                            HorizontalAlignment="Left" />
+
+                        <TextBlock
                             Grid.Row="13"
                             Grid.Column="0"
                             Margin="{StaticResource Margin4}"

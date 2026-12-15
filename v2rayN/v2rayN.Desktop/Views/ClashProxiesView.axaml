@@ -3,6 +3,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:conv="using:v2rayN.Desktop.Converters"
+    xmlns:converters="using:Avalonia.Data.Converters"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:dd="clr-namespace:v2rayN.Desktop.DesignData"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -83,6 +84,24 @@
                 Margin="{StaticResource MarginLr8}"
                 HorizontalAlignment="Left" />
         </WrapPanel>
+
+        <Border
+            x:Name="brdControllerError"
+            Margin="4,0,4,4"
+            Padding="8,6"
+            Background="{DynamicResource SemiColorDangerLight}"
+            BorderBrush="{DynamicResource SemiColorDanger}"
+            BorderThickness="1"
+            CornerRadius="4"
+            DockPanel.Dock="Top"
+            IsVisible="{Binding ControllerError, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock
+                x:Name="txtControllerError"
+                Foreground="{DynamicResource SemiColorDanger}"
+                Text="{Binding ControllerError}"
+                TextWrapping="Wrap" />
+        </Border>
+
         <DockPanel>
             <ListBox
                 x:Name="lstProxyGroups"

@@ -12,6 +12,21 @@ public sealed class ClashApiManager
         => $"{Global.HttpProtocol}{Global.Loopback}:{V2FluxHost.Current.ClashControllerPort ?? AppManager.Instance.StatePort2}";
 
     private static string? _controllerSecret;
+    private const int MaxControllerErrorBodyLength = 240;
+    private static readonly Regex SensitiveControllerValueRegex = new(
+        """
+        (?i)(?<prefix>["']?(?:authorization|private[_-]?key|secret[_-]?key|pre[_-]?shared[_-]?key|preshared[_-]?key|api[_-]?key|apikey|password|passwd|pass|secret|token|auth|short[_-]?id|shortid|uuid|user|username|cookie)["']?\s*[:=]\s*)(?<value>(?:Bearer|Basic)\s+\S+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)
+        """,
+        RegexOptions.Compiled);
+    private static readonly Regex BearerTokenRegex = new(
+        // Only a credential-like value (8+ chars) so ordinary text such as
+        // "missing bearer token" is not mistaken for a secret.
+        @"(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}",
+        RegexOptions.Compiled);
+    private static readonly Regex UuidValueRegex = new(
+        @"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b",
+        RegexOptions.Compiled);
+    private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     /// <summary>Base HTTP URL of the active controller (for WebSocket consumers).</summary>
     public static string ControllerBaseUrl => ApiUrl;
@@ -38,37 +53,166 @@ public sealed class ClashApiManager
         return httpClient;
     }
 
-    public async Task<ClashItem?> GetProxies()
+    private static HttpClient CreateControllerClient(string? controllerSecret, TimeSpan? timeout = null)
     {
-        using var httpClient = CreateClient();
-        for (var i = 0; i < 3; i++)
+        var handler = new SocketsHttpHandler
         {
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+        };
+        var httpClient = new HttpClient(handler)
+        {
+            Timeout = timeout ?? TimeSpan.FromSeconds(10),
+        };
+        if (!string.IsNullOrWhiteSpace(controllerSecret))
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", controllerSecret.Trim());
+        }
+        return httpClient;
+    }
+
+    /// <summary>
+    /// Masks obvious secrets and truncates a controller error body before it is
+    /// shown in the UI, written to logs or returned in RetResult.Msg.
+    /// </summary>
+    internal static string SanitizeControllerError(string? raw, string? controllerSecret = null)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return string.Empty;
+        }
+
+        var text = raw;
+        if (!string.IsNullOrWhiteSpace(controllerSecret))
+        {
+            var secret = controllerSecret.Trim();
+            if (secret.Length >= 4)
+            {
+                text = text.Replace(secret, "***", StringComparison.Ordinal);
+            }
+        }
+
+        text = SensitiveControllerValueRegex.Replace(text, "${prefix}\"***\"");
+        text = BearerTokenRegex.Replace(text, "***");
+        text = UuidValueRegex.Replace(text, "***");
+
+        var cleaned = new StringBuilder(text.Length);
+        foreach (var ch in text)
+        {
+            if (ch is '\r' or '\n' or '\t')
+            {
+                cleaned.Append(' ');
+            }
+            else if (!char.IsControl(ch))
+            {
+                cleaned.Append(ch);
+            }
+        }
+
+        var normalized = WhitespaceRegex.Replace(cleaned.ToString(), " ").Trim();
+        if (normalized.Length > MaxControllerErrorBodyLength)
+        {
+            normalized = normalized[..(MaxControllerErrorBodyLength - 3)] + "...";
+        }
+        return normalized;
+    }
+
+    private static string BuildHttpFailureMessage(string action, int statusCode, string? rawBody, string? controllerSecret)
+    {
+        var detail = SanitizeControllerError(rawBody, controllerSecret);
+        return detail.Length == 0
+            ? $"{action} (HTTP {statusCode})"
+            : $"{action} (HTTP {statusCode}): {detail}";
+    }
+
+    private static string BuildExceptionFailureMessage(string action, Exception ex, string? controllerSecret)
+    {
+        var detail = SanitizeControllerError(ex.Message, controllerSecret);
+        return detail.Length == 0 ? action : $"{action}: {detail}";
+    }
+
+    private static async Task<string> BuildHttpFailureAsync(HttpResponseMessage response, string action, string? controllerSecret)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        var message = BuildHttpFailureMessage(action, (int)response.StatusCode, body, controllerSecret);
+        Logging.SaveLog($"{_tag}: {message}");
+        return message;
+    }
+
+    private static async Task<RetResult> CreateHttpFailureResultAsync(HttpResponseMessage response, string action, string? controllerSecret)
+        => new(false, await BuildHttpFailureAsync(response, action, controllerSecret), null);
+
+    public async Task<ClashItem?> GetProxies()
+        => (await GetProxiesAtAsync(ApiUrl, _controllerSecret, 3, TimeSpan.FromSeconds(2))).Data as ClashItem;
+
+    public Task<RetResult> GetProxiesResult()
+        => GetProxiesAtAsync(ApiUrl, _controllerSecret);
+
+    internal static async Task<RetResult> GetProxiesAtAsync(string apiUrl, string? controllerSecret, int attempts = 1, TimeSpan? retryDelay = null)
+    {
+        const string action = "Mihomo controller недоступен";
+        var baseUrl = apiUrl.TrimEnd('/');
+        var retry = retryDelay ?? TimeSpan.FromSeconds(2);
+        attempts = Math.Max(1, attempts);
+        var lastError = $"{action}: нет ответа";
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            string? attemptError = null;
             ClashProxies? clashProxies = null;
             ClashProviders? clashProviders = null;
             try
             {
-                var url = $"{ApiUrl}/proxies";
-                var resultTask = httpClient.GetStringAsync(url);
+                using var httpClient = CreateControllerClient(controllerSecret);
+                var proxiesTask = httpClient.GetAsync($"{baseUrl}/proxies");
+                var providersTask = httpClient.GetAsync($"{baseUrl}/providers/proxies");
+                await Task.WhenAll(proxiesTask, providersTask);
 
-                var url2 = $"{ApiUrl}/providers/proxies";
-                var result2Task = httpClient.GetStringAsync(url2);
+                using var proxiesResponse = await proxiesTask;
+                using var providersResponse = await providersTask;
 
-                await Task.WhenAll(resultTask, result2Task);
+                if (proxiesResponse.IsSuccessStatusCode)
+                {
+                    var body = await proxiesResponse.Content.ReadAsStringAsync();
+                    clashProxies = JsonUtils.Deserialize<ClashProxies>(body);
+                    if (clashProxies is null)
+                    {
+                        attemptError = $"{action}: некорректный ответ /proxies";
+                    }
+                }
+                else
+                {
+                    attemptError = await BuildHttpFailureAsync(proxiesResponse, action, controllerSecret);
+                }
 
-                var result = await resultTask;
-                var result2 = await result2Task;
-                clashProxies = JsonUtils.Deserialize<ClashProxies>(result);
-                clashProviders = JsonUtils.Deserialize<ClashProviders>(result2);
+                if (providersResponse.IsSuccessStatusCode)
+                {
+                    var body = await providersResponse.Content.ReadAsStringAsync();
+                    clashProviders = JsonUtils.Deserialize<ClashProviders>(body);
+                }
+                else if (clashProxies is null)
+                {
+                    attemptError ??= await BuildHttpFailureAsync(providersResponse, action, controllerSecret);
+                }
             }
             catch (Exception ex)
             {
                 Logging.SaveLog(_tag, ex);
+                attemptError = BuildExceptionFailureMessage(action, ex, controllerSecret);
             }
 
             if (clashProxies is null && clashProviders is null)
             {
-                await Task.Delay(2000);
+                lastError = attemptError ?? lastError;
+                if (attempt < attempts - 1)
+                {
+                    await Task.Delay(retry);
+                }
                 continue;
+            }
+
+            if (!string.IsNullOrEmpty(attemptError))
+            {
+                Logging.SaveLog($"{_tag}: partial proxy refresh: {attemptError}");
             }
 
             var item = new ClashItem();
@@ -91,11 +235,10 @@ public sealed class ClashApiManager
                     }
                 }
             }
-
-            return item;
+            return new RetResult(true, null, item);
         }
 
-        return null;
+        return new RetResult(false, lastError, null);
     }
 
     public async Task<int> TestDelay(string name, ClashItem? clashItem)
@@ -141,34 +284,43 @@ public sealed class ClashApiManager
         return -1;
     }
 
-    public async Task SetActiveProxy(string groupName, string nodeName)
+    public Task<RetResult> SetActiveProxy(string groupName, string nodeName)
+        => SetActiveProxyAtAsync(ApiUrl, _controllerSecret, groupName, nodeName);
+
+    internal static async Task<RetResult> SetActiveProxyAtAsync(string apiUrl, string? controllerSecret, string groupName, string nodeName)
     {
+        const string action = "Не удалось переключить прокси";
         try
         {
-            using var httpClient = CreateClient();
-            var url = $"{ApiUrl}/proxies/{Utils.UrlEncode(groupName)}";
+            using var httpClient = CreateControllerClient(controllerSecret);
+            var url = $"{apiUrl.TrimEnd('/')}/proxies/{Utils.UrlEncode(groupName)}";
             var jsonObject = new JsonObject
             {
                 ["name"] = nodeName,
             };
             var jsonString = JsonUtils.Serialize(jsonObject);
-            var content = new StringContent(jsonString, Encoding.UTF8, "application/json");
-            await httpClient.PutAsync(url, content);
+            using var content = new StringContent(jsonString, Encoding.UTF8, "application/json");
+            using var response = await httpClient.PutAsync(url, content);
+            if (response.IsSuccessStatusCode)
+            {
+                return new RetResult(true, null, null);
+            }
+            return await CreateHttpFailureResultAsync(response, action, controllerSecret);
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
+            return new RetResult(false, BuildExceptionFailureMessage(action, ex, controllerSecret), null);
         }
     }
 
-    public async Task UpdateClashMode(string mode)
-    {
-        var jsonObject = new JsonObject
-        {
-            ["mode"] = mode,
-        };
-        await UpdateConfig(jsonObject);
-    }
+    public Task<RetResult> UpdateClashMode(string mode)
+        => UpdateClashModeAtAsync(ApiUrl, _controllerSecret, mode);
+
+    internal static Task<RetResult> UpdateClashModeAtAsync(string apiUrl, string? controllerSecret, string mode)
+        => UpdateConfigAtAsync(apiUrl, controllerSecret,
+            new JsonObject { ["mode"] = mode },
+            "Не удалось изменить режим Mihomo");
 
     /// <summary>
     /// Hot-reloads the Mihomo configuration (rules, proxies, mode) through the
@@ -211,33 +363,39 @@ public sealed class ClashApiManager
                 return new RetResult(true, "Mihomo configuration reloaded.", null);
             }
             var body = await response.Content.ReadAsStringAsync();
-            var detail = body.Length > 300 ? body[..300] : body;
-            Logging.SaveLog($"{_tag}: reload rejected ({(int)response.StatusCode}): {detail}");
-            return new RetResult(false, $"Mihomo отклонил новую конфигурацию ({(int)response.StatusCode}): {detail}", null);
+            var message = BuildHttpFailureMessage("Mihomo отклонил новую конфигурацию", (int)response.StatusCode, body, controllerSecret);
+            Logging.SaveLog($"{_tag}: {message}");
+            return new RetResult(false, message, null);
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
-            return new RetResult(false, $"Не удалось перезагрузить конфигурацию Mihomo: {ex.Message}", null);
+            return new RetResult(false, BuildExceptionFailureMessage("Не удалось перезагрузить конфигурацию Mihomo", ex, controllerSecret), null);
         }
     }
 
-    public async Task UpdateConfig(JsonObject jsonObject)
+    public Task<RetResult> UpdateConfig(JsonObject jsonObject)
+        => UpdateConfigAtAsync(ApiUrl, _controllerSecret, jsonObject, "Не удалось обновить конфигурацию Mihomo");
+
+    internal static async Task<RetResult> UpdateConfigAtAsync(string apiUrl, string? controllerSecret, JsonObject jsonObject, string action = "Не удалось обновить конфигурацию Mihomo")
     {
         try
         {
-            var urlBase = $"{ApiUrl}/configs";
-
-            using var httpClient = CreateClient();
+            using var httpClient = CreateControllerClient(controllerSecret);
             var jsonString = JsonUtils.Serialize(jsonObject);
-            var buffer = Encoding.UTF8.GetBytes(jsonString);
-            var byteContent = new ByteArrayContent(buffer);
+            using var byteContent = new ByteArrayContent(Encoding.UTF8.GetBytes(jsonString));
             byteContent.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            await httpClient.PatchAsync(urlBase, byteContent);
+            using var response = await httpClient.PatchAsync($"{apiUrl.TrimEnd('/')}/configs", byteContent);
+            if (response.IsSuccessStatusCode)
+            {
+                return new RetResult(true, null, null);
+            }
+            return await CreateHttpFailureResultAsync(response, action, controllerSecret);
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
+            return new RetResult(false, BuildExceptionFailureMessage(action, ex, controllerSecret), null);
         }
     }
 
@@ -291,35 +449,62 @@ public sealed class ClashApiManager
     }
 
     public async Task<ClashConnections?> GetConnections()
+        => (await GetConnectionsResult()).Data as ClashConnections;
+
+    public Task<RetResult> GetConnectionsResult()
+        => GetConnectionsAtAsync(ApiUrl, _controllerSecret);
+
+    internal static async Task<RetResult> GetConnectionsAtAsync(string apiUrl, string? controllerSecret)
     {
+        const string action = "Mihomo controller недоступен";
         try
         {
-            var url = $"{ApiUrl}/connections";
-            using var httpClient = CreateClient();
-            var result = await httpClient.GetStringAsync(url);
+            using var httpClient = CreateControllerClient(controllerSecret);
+            using var response = await httpClient.GetAsync($"{apiUrl.TrimEnd('/')}/connections");
+            if (!response.IsSuccessStatusCode)
+            {
+                return await CreateHttpFailureResultAsync(response, action, controllerSecret);
+            }
+            var result = await response.Content.ReadAsStringAsync();
             var clashConnections = JsonUtils.Deserialize<ClashConnections>(result);
-
-            return clashConnections;
+            if (clashConnections is null)
+            {
+                return new RetResult(false, $"{action}: некорректный ответ /connections", null);
+            }
+            return new RetResult(true, null, clashConnections);
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
+            return new RetResult(false, BuildExceptionFailureMessage(action, ex, controllerSecret), null);
         }
-
-        return null;
     }
 
-    public async Task CloseConnection(string id)
+    public Task<RetResult> CloseConnection(string id)
+        => CloseConnectionAtAsync(ApiUrl, _controllerSecret, id);
+
+    internal static async Task<RetResult> CloseConnectionAtAsync(string apiUrl, string? controllerSecret, string? id)
     {
+        var closeAll = string.IsNullOrWhiteSpace(id);
+        var action = closeAll ? "Не удалось закрыть все соединения" : "Не удалось закрыть соединение";
+        var baseUrl = apiUrl.TrimEnd('/');
+        // Closing everything is DELETE /connections; a single connection is
+        // DELETE /connections/{id}. An empty id must never produce /connections/.
+        var url = closeAll ? $"{baseUrl}/connections" : $"{baseUrl}/connections/{Utils.UrlEncode(id!.Trim())}";
         try
         {
-            var url = $"{ApiUrl}/connections/{id}";
-            using var httpClient = CreateClient();
-            await httpClient.DeleteAsync(url);
+            using var httpClient = CreateControllerClient(controllerSecret);
+            using var response = await httpClient.DeleteAsync(url);
+            if (response.IsSuccessStatusCode)
+            {
+                return new RetResult(true, null, null);
+            }
+            return await CreateHttpFailureResultAsync(response, action, controllerSecret);
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
+            return new RetResult(false, BuildExceptionFailureMessage(action, ex, controllerSecret), null);
         }
     }
 }

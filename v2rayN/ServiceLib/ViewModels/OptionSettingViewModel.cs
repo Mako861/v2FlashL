@@ -17,6 +17,7 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
     [Reactive] public partial string User { get; set; }
     [Reactive] public partial string Pass { get; set; }
     [Reactive] public partial bool LogEnabled { get; set; }
+    [Reactive] public partial bool EnableLog { get; set; }
     [Reactive] public partial string Loglevel { get; set; }
     [Reactive] public partial string DefFingerprint { get; set; }
     [Reactive] public partial string DefUserAgent { get; set; }
@@ -174,6 +175,7 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
         User = inbound.User;
         Pass = inbound.Pass;
         LogEnabled = _config.CoreBasicItem.LogEnabled;
+        EnableLog = _config.GuiItem.EnableLog;
         Loglevel = _config.CoreBasicItem.Loglevel;
         DefFingerprint = _config.CoreBasicItem.DefFingerprint;
         DefUserAgent = _config.CoreBasicItem.DefUserAgent;
@@ -364,6 +366,7 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
             _config.Inbound.RemoveAt(1);
         }
         _config.CoreBasicItem.LogEnabled = LogEnabled;
+        _config.GuiItem.EnableLog = EnableLog;
         _config.CoreBasicItem.Loglevel = Loglevel;
         _config.CoreBasicItem.DefFingerprint = DefFingerprint;
         _config.CoreBasicItem.DefUserAgent = DefUserAgent;
@@ -454,6 +457,9 @@ public partial class OptionSettingViewModel : MyReactiveObject, ICloseable
 
         if (await ConfigTextHandler.SaveConfig() == 0)
         {
+            // Apply the guiLogs switch immediately; disabling also stops the
+            // current NLog target from writing further lines.
+            Logging.LoggingEnabled(_config.GuiItem.EnableLog);
             await AutoStartupHandler.UpdateTask(_config);
             // Statistics / realtime speed toggles take effect immediately.
             await StatisticsManager.Instance.Reconfigure(_config);

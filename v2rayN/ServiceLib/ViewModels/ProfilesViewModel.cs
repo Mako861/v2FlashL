@@ -604,6 +604,15 @@ public partial class ProfilesViewModel : MyReactiveObject
         if (await ConfigTextHandler.SetDefaultServerIndex(indexId) == 0)
         {
             await RefreshServers();
+            // Explicit profile activation is a connect action: a managed
+            // profile needs TUN. Ask for the switch transition first; reloads
+            // triggered by settings/rules/F5 never flip TUN on their own.
+            if (item.PreSocksPort == V2FluxConstants.PreSocksSentinel
+                && !_config.TunModeItem.EnableTun
+                && !await StatusBarViewModel.Instance.SetTunDesiredAsync(true, publishReload: false))
+            {
+                return;
+            }
             Reload();
         }
     }

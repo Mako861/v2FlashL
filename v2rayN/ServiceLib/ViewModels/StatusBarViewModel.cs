@@ -102,8 +102,11 @@ public partial class StatusBarViewModel : MyReactiveObject
     [Reactive]
     public partial bool BlIsNonWindows { get; set; }
 
+    private static readonly TimeSpan TunPreflightWait = TimeSpan.FromSeconds(15);
+    private readonly TaskCompletionSource _tunPreflightTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _tunPreflightRunning;
     private bool _tunToggleBusy;
+    private bool _suppressTunChange;
 
     public bool TunPreflightReady { get; private set; }
 
@@ -173,21 +176,10 @@ public partial class StatusBarViewModel : MyReactiveObject
         KillSwitchOn = V2FluxHost.Current.KillSwitchEnabled;
         RefreshKillSwitchStatus();
 
-        if (V2FluxHost.Current.IsTunOnlyMode)
-        {
-            // Do not claim TUN before the View has requested privileges; otherwise
-            // DoEnableTun sees config==UI and never asks for UAC/sudo.
-            _config.TunModeItem.EnableTun = false;
-            EnableTun = false;
-        }
-        else if (_config.TunModeItem.EnableTun && AllowEnableTun())
-        {
-            EnableTun = true;
-        }
-        else
-        {
-            _config.TunModeItem.EnableTun = EnableTun = false;
-        }
+        _config.TunModeItem ??= new();
+        // Mirror the persisted switch position. Never erase ON merely because
+        // the process is not privileged yet: startup asks for UAC/sudo itself.
+        EnableTun = _config.TunModeItem.EnableTun;
 
         #region WhenAnyValue && ReactiveCommand
 
@@ -602,7 +594,51 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     private async Task DoEnableTun()
     {
-        if (_tunToggleBusy || _config.TunModeItem.EnableTun == EnableTun)
+        if (_suppressTunChange)
+        {
+            return;
+        }
+        await RunTunTransitionLoopAsync(publishReload: true);
+    }
+
+    /// <summary>
+    /// Explicit TUN switch transition used by the status bar toggle and by
+    /// managed-profile activation. Serializes with the switch event, persists
+    /// the desired position before slow work, and keeps UI/config/runtime
+    /// aligned even when the user flips the switch during a transition.
+    /// </summary>
+    public async Task<bool> SetTunDesiredAsync(bool desired, bool publishReload = true)
+    {
+        if (_config.TunModeItem.EnableTun == desired && EnableTun == desired)
+        {
+            return true;
+        }
+        if (_tunToggleBusy)
+        {
+            SetTunUi(desired);
+            return false;
+        }
+        SetTunUi(desired);
+        await RunTunTransitionLoopAsync(publishReload);
+        return _config.TunModeItem.EnableTun == desired && EnableTun == desired;
+    }
+
+    private void SetTunUi(bool value)
+    {
+        _suppressTunChange = true;
+        try
+        {
+            EnableTun = value;
+        }
+        finally
+        {
+            _suppressTunChange = false;
+        }
+    }
+
+    private async Task RunTunTransitionLoopAsync(bool publishReload)
+    {
+        if (_tunToggleBusy)
         {
             return;
         }
@@ -610,66 +646,118 @@ public partial class StatusBarViewModel : MyReactiveObject
         BeginHealthBusy(EnableTun ? "Настраиваем TUN и запускаем VPN…" : "Останавливаем VPN и отключаем TUN…");
         try
         {
-            if (!EnableTun)
+            while (_config.TunModeItem.EnableTun != EnableTun)
             {
-                // TUN off is the main "stop VPN" action: traffic goes directly
-                // through the user's network. Ask for confirmation if enabled.
-                if (_config.V2FluxItem?.ConfirmTunDisable != false)
+                var desired = EnableTun;
+                if (desired)
                 {
-                    var confirmed = await ShowYesNoInteraction.HandleSafe(
-                        "Отключить TUN и остановить VPN? Трафик пойдёт напрямую через сеть пользователя.");
-                    if (!confirmed)
-                    {
-                        EnableTun = true;
-                        return;
-                    }
+                    await ApplyTunOnAsync(publishReload);
                 }
-                // Do not report a direct network if the OS guard could not be
-                // removed: in that case the machine may stay offline, so keep
-                // TUN enabled and show the real error instead.
-                var disarm = await V2FluxHost.Current.DisarmHardKillSwitchAsync();
-                if (!disarm.Success)
+                else
                 {
-                    EnableTun = true;
-                    NoticeManager.Instance.SendMessageEx($"Не удалось снять Kill Switch: {disarm.Msg ?? "неизвестная ошибка"}. TUN остаётся включённым.");
-                    return;
-                }
-                _config.TunModeItem.EnableTun = false;
-                await ConfigTextHandler.SaveConfig();
-                await CoreManager.Instance.CoreStop();
-                NoticeManager.Instance.SendMessageEx("TUN отключён. VPN остановлен, трафик идёт напрямую.");
-                return;
-            }
-
-            if (!AllowEnableTun())
-            {
-                if (Utils.IsWindows())
-                {
-                    EnableTun = false;
-                    NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
-                    await AppManager.Instance.RebootAsAdmin();
-                    return;
-                }
-
-                var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
-                if (password.IsNullOrEmpty())
-                {
-                    EnableTun = false;
-                    _config.TunModeItem.EnableTun = false;
-                    return;
+                    await ApplyTunOffAsync();
                 }
             }
-
-            _config.TunModeItem.EnableTun = true;
-            await ConfigTextHandler.SaveConfig();
-            ReloadRequested.Publish();
-            NoticeManager.Instance.SendMessageEx("TUN включён. VPN запускается.");
         }
         finally
         {
             _tunToggleBusy = false;
             EndHealthBusy();
         }
+    }
+
+    private async Task ApplyTunOffAsync()
+    {
+        // TUN off is the main "stop VPN" action: traffic goes directly through
+        // the user's network. Ask for confirmation if enabled.
+        if (_config.V2FluxItem?.ConfirmTunDisable != false)
+        {
+            var confirmed = await ShowYesNoInteraction.HandleSafe(
+                "Отключить TUN и остановить VPN? Трафик пойдёт напрямую через сеть пользователя.");
+            if (!confirmed)
+            {
+                SetTunUi(true);
+                return;
+            }
+        }
+
+        // Persist the user's OFF choice after confirmation and before slow
+        // disarm/stop work, so closing/killing the app remembers OFF.
+        var previous = _config.TunModeItem.EnableTun;
+        _config.TunModeItem.EnableTun = false;
+        if (await ConfigTextHandler.SaveConfig() != 0)
+        {
+            _config.TunModeItem.EnableTun = previous;
+            SetTunUi(true);
+            NoticeManager.Instance.SendMessageEx("Не удалось сохранить настройку TUN. TUN остаётся включённым.");
+            return;
+        }
+
+        // Do not report a direct network if the OS guard could not be removed:
+        // keep the switch ON and the saved position ON instead.
+        var disarm = await V2FluxHost.Current.DisarmHardKillSwitchAsync();
+        if (!disarm.Success)
+        {
+            _config.TunModeItem.EnableTun = previous;
+            await ConfigTextHandler.SaveConfig();
+            SetTunUi(true);
+            NoticeManager.Instance.SendMessageEx($"Не удалось снять Kill Switch: {disarm.Msg ?? "неизвестная ошибка"}. TUN остаётся включённым.");
+            return;
+        }
+
+        await CoreManager.Instance.CoreStop();
+        SetTunUi(false);
+        NoticeManager.Instance.SendMessageEx("TUN отключён. VPN остановлен, трафик идёт напрямую.");
+    }
+
+    private async Task ApplyTunOnAsync(bool publishReload)
+    {
+        var previous = _config.TunModeItem.EnableTun;
+
+        // Persist ON before requesting privileges or restarting: an elevated
+        // restart must come back with TUN ON, not OFF.
+        _config.TunModeItem.EnableTun = true;
+        if (await ConfigTextHandler.SaveConfig() != 0)
+        {
+            _config.TunModeItem.EnableTun = previous;
+            SetTunUi(false);
+            NoticeManager.Instance.SendMessageEx("Не удалось сохранить настройку TUN. TUN не включён.");
+            return;
+        }
+
+        if (!AllowEnableTun())
+        {
+            if (Utils.IsWindows())
+            {
+                NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
+                if (await AppManager.Instance.RebootAsAdmin())
+                {
+                    // This process exits; the elevated instance restores TUN=ON.
+                    return;
+                }
+                _config.TunModeItem.EnableTun = previous;
+                await ConfigTextHandler.SaveConfig();
+                SetTunUi(false);
+                NoticeManager.Instance.SendMessageEx("Права администратора не получены. TUN не включён.");
+                return;
+            }
+
+            var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
+            if (password.IsNullOrEmpty())
+            {
+                _config.TunModeItem.EnableTun = previous;
+                await ConfigTextHandler.SaveConfig();
+                SetTunUi(false);
+                return;
+            }
+        }
+
+        SetTunUi(true);
+        if (publishReload)
+        {
+            ReloadRequested.Publish();
+        }
+        NoticeManager.Instance.SendMessageEx("TUN включён. VPN запускается.");
     }
 
     private bool AllowEnableTun()
@@ -691,45 +779,64 @@ public partial class StatusBarViewModel : MyReactiveObject
 
     public void MarkTunPreflightReady()
     {
-        // Only mark that UAC/sudo can now be requested. Do not enable TUN on
-        // application startup; the user starts a profile explicitly.
         TunPreflightReady = true;
+        _tunPreflightTcs.TrySetResult();
     }
 
-    public async Task EnsureTunPrivilegesAsync(bool publishReload = true)
+    private async Task WaitForTunPreflightAsync()
     {
-        if (!TunPreflightReady || !V2FluxHost.Current.IsTunOnlyMode || _config.TunModeItem.EnableTun || _tunPreflightRunning)
+        if (TunPreflightReady)
         {
             return;
+        }
+        try
+        {
+            await _tunPreflightTcs.Task.WaitAsync(TunPreflightWait);
+        }
+        catch (TimeoutException)
+        {
+            Logging.SaveLog("StatusBarViewModel: TUN preflight handlers did not become ready in time");
+        }
+    }
+
+    /// <summary>
+    /// Startup restore for a persisted TUN=ON position. The profile itself is
+    /// started by MainWindowViewModel.Reload(true) only after this returns true.
+    /// Missing privileges are requested without rewriting the saved position:
+    /// if elevation/sudo is cancelled the switch stays ON (pending) and the
+    /// app keeps running; the next launch retries the restore.
+    /// </summary>
+    public async Task<bool> EnsureStartupTunPrivilegesAsync()
+    {
+        if (_config.TunModeItem.EnableTun != true || _tunPreflightRunning)
+        {
+            return false;
+        }
+        if (AllowEnableTun())
+        {
+            return true;
         }
         _tunPreflightRunning = true;
         try
         {
-            if (!AllowEnableTun())
+            if (Utils.IsWindows())
             {
-                if (Utils.IsWindows())
+                NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
+                if (!await AppManager.Instance.RebootAsAdmin())
                 {
-                    NoticeManager.Instance.SendMessageEx("Для TUN нужны права администратора: приложение перезапустится с повышенными правами (это может занять несколько секунд).");
-                    await AppManager.Instance.RebootAsAdmin();
-                    return;
+                    NoticeManager.Instance.SendMessageEx("TUN включён в настройках, но права администратора не получены. Запустите приложение от имени администратора или выключите TUN.");
                 }
-
-                var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
-                if (password.IsNullOrEmpty())
-                {
-                    NoticeManager.Instance.SendMessageEx("TUN требует прав администратора. Запустите приложение с правами или введите пароль sudo.");
-                    return;
-                }
+                return false;
             }
 
-            _config.TunModeItem.EnableTun = true;
-            EnableTun = true;
-            await ConfigTextHandler.SaveConfig();
-            if (publishReload)
+            await WaitForTunPreflightAsync();
+            var password = await PasswordInputInteraction.HandleSafe(RxVoid.Default);
+            if (password.IsNullOrEmpty())
             {
-                ReloadRequested.Publish();
+                NoticeManager.Instance.SendMessageEx("TUN включён в настройках, но не удалось получить права sudo. Запустите приложение с правами или выключите TUN.");
+                return false;
             }
-            NoticeManager.Instance.SendMessageEx("TUN включён. v2Flux работает только в режиме TUN.");
+            return true;
         }
         finally
         {

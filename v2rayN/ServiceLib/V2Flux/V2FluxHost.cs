@@ -61,6 +61,8 @@ public static class V2FluxHost
 
         public string? BuildPreviewMihomoConfig(string? userRulesText) => null;
 
+        public string? BuildPreviewMihomoConfig(ProfileItem node, string? userRulesText = null, string? globalRulesText = null) => null;
+
         public LoadedCoreConfig? GetLoadedMihomoConfig() => null;
         public LoadedCoreConfig? GetLoadedXrayConfig() => null;
         public string? GetRunningMihomoYaml() => null;
