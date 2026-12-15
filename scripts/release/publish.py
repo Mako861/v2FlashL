@@ -127,7 +127,8 @@ def validate_handoff(dist):
 def run_gh(args, dist, capture=False, executable="gh"):
     try:
         return subprocess.run(
-            [executable, *args], cwd=dist, check=True, text=True, capture_output=capture,
+            [executable, *args], cwd=dist, check=True, text=True,
+            encoding="utf-8", errors="replace", capture_output=capture,
             env={**os.environ, "GH_PROMPT_DISABLED": "1"},
         ).stdout
     except FileNotFoundError as exc:

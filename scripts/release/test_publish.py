@@ -69,6 +69,14 @@ class PublisherTests(unittest.TestCase):
         run.assert_not_called()
         self.assertIn("no GitHub requests made", out.getvalue())
 
+    def test_gh_output_is_read_as_utf8_independent_of_locale(self):
+        completed = subprocess.CompletedProcess(["gh"], 0, stdout='{"body":"Правила v2Flux"}', stderr="")
+        with patch.object(publish.subprocess, "run", return_value=completed) as run:
+            output = publish.run_gh(["api", "repos/example/releases"], self.dist, capture=True)
+        self.assertIn("Правила v2Flux", output)
+        self.assertEqual("utf-8", run.call_args.kwargs.get("encoding"))
+        self.assertEqual("replace", run.call_args.kwargs.get("errors"))
+
     def test_dry_run_exits_nonzero_on_bad_input(self):
         (self.dist / publish.NOTES).unlink()
         with patch.object(publish.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()) as err:
